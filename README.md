@@ -8,7 +8,7 @@ Navigatore turn-by-turn per Android con estetica Vice City / GTA 6: mappa MapLib
 
 L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 
-- `ViceNav-v1.0.0.apk` (build debug, Android 8.0 o superiore)
+- `ViceNav-v1.1.0.apk` (build debug, Android 8.0 o superiore)
 - Sul telefono va abilitata l'installazione da origini sconosciute.
 
 ## Funzioni
