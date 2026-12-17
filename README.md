@@ -16,6 +16,7 @@ L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 - Mappa MapLibre con temi Vice Day / Vice Night e tema automatico in base all'ora.
 - Nomi di citta', quartieri e vie con gerarchia e comparsa progressiva in base allo zoom.
 - Bussola con lancetta rosa (nord) / bianca che ruota in tempo reale e pallino posizione orientato come il telefono da fermo.
+- Navigazione bloccata sul veicolo: pallino sempre rivolto in avanti e mappa che segue; puoi spostarti liberamente e riagganciare con il pulsante della posizione.
 - 26 categorie di icone POI (rosa, pittogramma bianco) e scheda dettagli con telefono, sito e orari da OpenStreetMap.
 - Ricerca Photon con chip rapide (carburante, parcheggio, cibo, bar, riparazioni), ricerca vocale e destinazioni recenti.
 - Navigazione turn-by-turn: banner manovra, corsie, indicazioni vocali TTS in italiano, soglie 500/200/50 m, reroute automatico.
@@ -23,7 +24,7 @@ L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 - Percorsi alternativi, tappe intermedie e panoramica del percorso.
 - Condivisione dell'ETA tramite link OpenStreetMap.
 - GPS reale o guida simulata, impostazioni per tema, voce e icone POI.
-- 53 unit test.
+- 56 unit test.
 
 ## Compilare
 

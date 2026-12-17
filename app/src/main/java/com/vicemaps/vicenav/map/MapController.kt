@@ -98,6 +98,7 @@ class MapController(
     private var lastSpeedKmh = 0f
     private var deviceHeadingDeg: Float? = null
     private var smoothedDeviceHeadingDeg: Double? = null
+    private var navigationLock = false
 
     // Camera minus marker, decaying to zero after a recenter so the camera glides back.
     private var offsetLat = 0.0
@@ -153,6 +154,15 @@ class MapController(
         }
     }
 
+    /**
+     * Locks the view like a car navigator while guidance is active: heading-up camera and the
+     * puck always pointing along the travel direction (the phone compass is ignored at rest).
+     * User gestures still pause following; [recenter] re-locks the view.
+     */
+    fun setNavigationLock(enabled: Boolean) {
+        navigationLock = enabled
+    }
+
     /** Called when the driver drags/rotates/tilts the map by hand. */
     fun onUserGesture() {
         _isFollowing.value = false
@@ -195,6 +205,7 @@ class MapController(
         offsetBearing = 0.0
         _marker.value = null
         _isFollowing.value = true
+        navigationLock = false
         lastSpeedKmh = 0f
         smoothedDeviceHeadingDeg = deviceHeadingDeg?.toDouble()
         _camera.value = initialCamera
@@ -260,6 +271,7 @@ class MapController(
     }
 
     private fun puckBearingFor(travelBearingDeg: Double): Double {
+        if (navigationLock) return travelBearingDeg
         val heading = smoothedDeviceHeadingDeg
         return if (heading != null && lastSpeedKmh < config.deviceHeadingMaxSpeedKmh) {
             heading

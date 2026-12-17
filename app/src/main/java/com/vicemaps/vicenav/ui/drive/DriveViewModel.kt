@@ -873,6 +873,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        mapController.setNavigationLock(true)
         mapController.recenter()
     }
 
@@ -894,6 +895,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         previewSnapshot = null
         navigationEngine = null
         voiceGuidance.stop()
+        mapController.setNavigationLock(false)
 
         mockTracker()?.let { tracker ->
             if (resumeLoop && simulationOnSearchedRoute) {
