@@ -25,6 +25,8 @@ import com.vicemaps.vicenav.navigation.VoiceGuidanceManager
 import com.vicemaps.vicenav.routing.OsrmRouteProvider
 import com.vicemaps.vicenav.routing.RouteProvider
 import com.vicemaps.vicenav.routing.RoutingException
+import com.vicemaps.vicenav.routing.TransitRouteProvider
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.search.GeocodingRepository
@@ -68,6 +70,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val geocoder = GeocodingRepository()
     private val osmDetails = OsmDetailsRepository()
     private val routeProvider: RouteProvider = OsrmRouteProvider()
+    private val transitProvider: RouteProvider = TransitRouteProvider()
     private val voiceGuidance = VoiceGuidanceManager(application)
     private val deviceHeadingTracker = DeviceHeadingTracker(application)
     private val tripTracker = TripTracker()
@@ -109,6 +112,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     theme = resolveTheme(settings.themeMode),
                     themeMode = settings.themeMode,
                     voiceMode = settings.voiceMode,
+                    travelMode = settings.travelMode,
                     recentDestinations = settings.recentDestinations,
                     isMockMode = settings.mockMode,
                     poiIconsEnabled = settings.poiIconsEnabled,
@@ -227,6 +231,18 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             VoiceGuidanceMode.MUTED -> VoiceGuidanceMode.FULL_VOICE
         }
         setVoiceMode(next)
+    }
+
+    /** Switches travel profile (car, transit, foot, bike); recomputes the current preview. */
+    fun setTravelMode(mode: TravelMode) {
+        if (_uiState.value.travelMode == mode) return
+        _uiState.update { it.copy(travelMode = mode) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(travelMode = mode) }
+        }
+        val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
+        val start = currentVehiclePoint() ?: preview.route?.coordinates?.first() ?: return
+        requestRoutes(start, preview.destination, preview.stops, mode)
     }
 
     fun setPoiIconsEnabled(enabled: Boolean) {
@@ -598,9 +614,11 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         mockTracker()?.setPaused(true)
+        val mode = _uiState.value.travelMode
         val preview = NavigationUiState.RoutePreview(
             destination = destination,
             isLoading = true,
+            mode = mode,
         )
         _uiState.update {
             it.copy(
@@ -614,19 +632,25 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
-        requestRoutes(start, destination, emptyList())
+        requestRoutes(start, destination, emptyList(), mode)
     }
 
-    /** Requests OSRM routes (with alternatives) through [stops] in order, then shows the preview. */
+    /** Requests routes (with alternatives) for [mode] through [stops] in order, then shows the preview. */
     private fun requestRoutes(
         start: GeoPoint,
         destination: PlaceSuggestion,
         stops: List<PlaceSuggestion>,
+        mode: TravelMode = _uiState.value.travelMode,
     ) {
         routingJob?.cancel()
+        if (mode == TravelMode.TRANSIT && stops.isNotEmpty()) {
+            setPreviewError(destination, TransitRouteProvider.NO_STOPS_MESSAGE, stops, mode)
+            return
+        }
         val loading = NavigationUiState.RoutePreview(
             destination = destination,
             stops = stops,
+            mode = mode,
             isLoading = true,
         )
         previewSnapshot = loading
@@ -634,11 +658,12 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         routingJob = viewModelScope.launch {
             try {
-                val routes = routeProvider.routes(
+                val routes = providerFor(mode).routes(
                     start = start,
                     destination = destination.location,
                     destinationName = destination.title,
                     waypoints = stops.map { it.location },
+                    mode = mode,
                 )
                 val activeDest = (_uiState.value.navigation as? NavigationUiState.RoutePreview)
                     ?.destination ?: destination
@@ -649,6 +674,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     route = namedRoutes.first(),
                     routeOptions = namedRoutes,
                     selectedRouteIndex = 0,
+                    mode = mode,
                     isLoading = false,
                 )
                 previewSnapshot = preview
@@ -661,15 +687,28 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: RoutingException) {
-                setPreviewError(destination, "Nessun percorso stradale trovato", stops)
+            } catch (error: RoutingException) {
+                val fallback = if (mode == TravelMode.TRANSIT) {
+                    TransitRouteProvider.NO_ROUTE_MESSAGE
+                } else {
+                    "Nessun percorso trovato"
+                }
+                setPreviewError(
+                    destination,
+                    error.message?.takeIf { it.isNotBlank() } ?: fallback,
+                    stops,
+                    mode,
+                )
             } catch (_: IOException) {
-                setPreviewError(destination, "Percorso non disponibile. Controlla la connessione.", stops)
+                setPreviewError(destination, "Percorso non disponibile. Controlla la connessione.", stops, mode)
             } catch (_: Exception) {
-                setPreviewError(destination, "Risposta del servizio percorsi non valida", stops)
+                setPreviewError(destination, "Risposta del servizio percorsi non valida", stops, mode)
             }
         }
     }
+
+    private fun providerFor(mode: TravelMode): RouteProvider =
+        if (mode == TravelMode.TRANSIT) transitProvider else routeProvider
 
     private fun NavigationUiState.RoutePreview.toOverlay(version: Int): RouteOverlay? {
         val selected = route ?: return null
@@ -707,7 +746,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     /** "+ Tappa" in RoutePreview: opens search to pick an intermediate stop. */
     fun openWaypointSearch() {
         val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
-        if (preview.isLoading) return
+        if (preview.isLoading || preview.mode == TravelMode.TRANSIT) return
         previewSnapshot = preview
         categorySearchJob?.cancel()
         queryFlow.value = ""
@@ -736,7 +775,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(navigation = snapshot) }
             return
         }
-        requestRoutes(start, snapshot.destination, stops)
+        requestRoutes(start, snapshot.destination, stops, snapshot.mode)
     }
 
     /** Removes an intermediate stop from the preview and recomputes the route. */
@@ -744,13 +783,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
         if (preview.isLoading || index !in preview.stops.indices) return
         val start = currentVehiclePoint() ?: preview.route?.coordinates?.first() ?: return
-        requestRoutes(start, preview.destination, preview.stops.filterIndexed { i, _ -> i != index })
+        requestRoutes(start, preview.destination, preview.stops.filterIndexed { i, _ -> i != index }, preview.mode)
     }
 
     private fun setPreviewError(
         destination: PlaceSuggestion,
         message: String,
         stops: List<PlaceSuggestion> = emptyList(),
+        mode: TravelMode = _uiState.value.travelMode,
     ) {
         val current = _uiState.value.navigation as? NavigationUiState.RoutePreview
         val activeDest = current?.destination ?: destination
@@ -761,6 +801,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             route = null,
             isLoading = false,
             errorMessage = message,
+            mode = mode,
         )
         previewSnapshot = preview
         _uiState.update { state -> state.copy(navigation = preview) }
@@ -770,10 +811,10 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
         val start = currentVehiclePoint() ?: preview.route?.coordinates?.first()
         if (start == null) {
-            setPreviewError(preview.destination, "Posizione del veicolo non ancora disponibile", preview.stops)
+            setPreviewError(preview.destination, "Posizione del veicolo non ancora disponibile", preview.stops, preview.mode)
             return
         }
-        requestRoutes(start, preview.destination, preview.stops)
+        requestRoutes(start, preview.destination, preview.stops, preview.mode)
     }
 
     /** "AVVIA": enters Turn-by-Turn guidance along the previewed OSRM route. */
@@ -891,11 +932,13 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         lateinit var job: Job
         job = viewModelScope.launch {
             try {
-                val newRoute = routeProvider.route(
+                val mode = _uiState.value.travelMode
+                val newRoute = providerFor(mode).route(
                     start = start,
                     destination = destination.location,
                     destinationName = destination.title,
                     waypoints = remainingStops.map { it.location },
+                    mode = mode,
                 )
                 val nav = _uiState.value.navigation as? NavigationUiState.Navigating ?: return@launch
                 if (nav.destination.id != destination.id) return@launch

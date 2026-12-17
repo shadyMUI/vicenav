@@ -195,6 +195,27 @@ class OsrmParserTest {
     }
 
     @Test
+    fun `request url switches osrm profile for foot and bike`() {
+        val provider = OsrmRouteProvider(client = OkHttpClient())
+
+        val foot = provider.buildUrl(
+            GeoPoint(25.7746, -80.14078),
+            GeoPoint(25.78166, -80.13037),
+            mode = TravelMode.FOOT,
+        )
+        val bike = provider.buildUrl(
+            GeoPoint(25.7746, -80.14078),
+            GeoPoint(25.78166, -80.13037),
+            mode = TravelMode.BIKE,
+        )
+
+        assertEquals("routing.openstreetmap.de", foot.host)
+        assertEquals("/routed-foot/route/v1/foot/-80.140780,25.774600;-80.130370,25.781660", foot.encodedPath)
+        assertEquals("routing.openstreetmap.de", bike.host)
+        assertEquals("/routed-bike/route/v1/bike/-80.140780,25.774600;-80.130370,25.781660", bike.encodedPath)
+    }
+
+    @Test
     fun `request url inserts waypoints between start and destination in order`() {
         val url = OsrmRouteProvider(client = OkHttpClient()).buildUrl(
             start = GeoPoint(25.7746, -80.14078),

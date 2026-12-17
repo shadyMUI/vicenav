@@ -20,7 +20,7 @@ class HttpStatusException(val code: Int, message: String) : IOException(message)
  * descriptive User-Agent, as their usage policies require.
  */
 object ViceHttp {
-    const val USER_AGENT = "ViceNav/1.0 (Android)"
+    const val USER_AGENT = "ViceNav/1.2 (https://github.com/shadyMUI/vicenav)"
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder()

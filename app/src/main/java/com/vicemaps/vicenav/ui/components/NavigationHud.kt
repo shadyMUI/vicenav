@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import com.vicemaps.vicenav.config.RecentDestination
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.ui.drive.NavigationUiState
@@ -540,10 +541,58 @@ fun MapBackButton(
     }
 }
 
+/** Four square chips to switch travel profile (car, transit, foot, bike). */
+@Composable
+private fun TravelModeSelector(
+    selected: TravelMode,
+    onSelect: (TravelMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        TravelMode.entries.forEach { mode ->
+            val isSelected = mode == selected
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(HudStyle.ChipShape)
+                    .background(if (isSelected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                    .border(
+                        1.dp,
+                        if (isSelected) HudStyle.Pink else HudStyle.SubtleBorder,
+                        HudStyle.ChipShape,
+                    )
+                    .clickable(role = Role.Button) { onSelect(mode) }
+                    .semantics { contentDescription = "Percorso in ${mode.label}" }
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Canvas(modifier = Modifier.size(15.dp)) {
+                    drawTravelModeGlyph(mode, if (isSelected) HudStyle.SelectedText else HudStyle.Text)
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = mode.chipLabel,
+                    color = if (isSelected) HudStyle.SelectedText else HudStyle.Text,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Compact bottom sheet card for RoutePreview:
  * - 2 dp pink accent line across top edge
  * - Destination name + subtitle
+ * - Travel mode selector (auto, mezzi, piedi, bici)
  * - Large ETA duration + total distance & arrival clock (or loading/error state)
  * - Side-by-side "ANNULLA" (0.35) + primary pink "AVVIA" (0.65) buttons
  */
@@ -556,6 +605,7 @@ fun RoutePreviewCard(
     onSelectRouteOption: (Int) -> Unit,
     onAddStop: () -> Unit,
     onRemoveStop: (Int) -> Unit,
+    onSelectTravelMode: (TravelMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     HudPanel(
@@ -586,26 +636,28 @@ fun RoutePreviewCard(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(HudStyle.ChipShape)
-                        .background(HudStyle.SurfaceSecondary)
-                        .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-                        .clickable(enabled = !preview.isLoading, role = Role.Button, onClick = onAddStop)
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "+ TAPPA",
-                        color = if (preview.isLoading) HudStyle.Muted else HudStyle.Text,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = ViceSans,
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1,
-                    )
+                if (preview.mode != TravelMode.TRANSIT) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(HudStyle.ChipShape)
+                            .background(HudStyle.SurfaceSecondary)
+                            .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+                            .clickable(enabled = !preview.isLoading, role = Role.Button, onClick = onAddStop)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "+ TAPPA",
+                            color = if (preview.isLoading) HudStyle.Muted else HudStyle.Text,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = ViceSans,
+                            letterSpacing = 0.6.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             if (preview.stops.isNotEmpty()) {
@@ -648,10 +700,15 @@ fun RoutePreviewCard(
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
+            TravelModeSelector(
+                selected = preview.mode,
+                onSelect = onSelectTravelMode,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             when {
                 preview.isLoading -> {
                     Text(
-                        text = "Calcolo percorso...",
+                        text = if (preview.mode == TravelMode.TRANSIT) "Cerco mezzi pubblici..." else "Calcolo percorso...",
                         color = HudStyle.Muted,
                         fontSize = 14.sp,
                         fontFamily = ViceSans,
@@ -675,6 +732,20 @@ fun RoutePreviewCard(
                     )
                 }
                 preview.route != null -> {
+                    val summary = preview.route.summary
+                    if (summary.isNotBlank()) {
+                        Text(
+                            text = summary,
+                            color = HudStyle.Pink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = ViceSans,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(
                             text = formatTravelTime(preview.route.totalDurationSeconds),
@@ -722,7 +793,7 @@ fun RoutePreviewCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Via ${index + 1} · ${formatTravelTime(option.totalDurationSeconds)}",
+                                text = "${option.summary.ifBlank { "Via ${index + 1}" }} · ${formatTravelTime(option.totalDurationSeconds)}",
                                 color = if (selected) HudStyle.SelectedText else HudStyle.Text,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1051,6 +1122,88 @@ private fun BarGlyphButton(
 // endregion
 
 // region Crisp Vector Glyphs
+
+internal fun DrawScope.drawTravelModeGlyph(mode: TravelMode, color: Color) {
+    when (mode) {
+        TravelMode.CAR -> drawCarGlyph(color)
+        TravelMode.TRANSIT -> drawTransitGlyph(color)
+        TravelMode.FOOT -> drawWalkGlyph(color)
+        TravelMode.BIKE -> drawBikeGlyph(color)
+    }
+}
+
+private fun DrawScope.drawCarGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.09f
+    val roof = Path().apply {
+        moveTo(w * 0.18f, h * 0.48f)
+        lineTo(w * 0.30f, h * 0.22f)
+        lineTo(w * 0.68f, h * 0.22f)
+        lineTo(w * 0.82f, h * 0.48f)
+    }
+    drawPath(roof, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawLine(color, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.92f, h * 0.50f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.08f, h * 0.50f), Offset(w * 0.08f, h * 0.66f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.92f, h * 0.50f), Offset(w * 0.92f, h * 0.66f), stroke, StrokeCap.Round)
+    drawCircle(color, radius = w * 0.10f, center = Offset(w * 0.27f, h * 0.78f))
+    drawCircle(color, radius = w * 0.10f, center = Offset(w * 0.73f, h * 0.78f))
+}
+
+private fun DrawScope.drawTransitGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.09f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(w * 0.20f, h * 0.10f),
+        size = Size(w * 0.60f, h * 0.64f),
+        cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+        style = Stroke(width = stroke),
+    )
+    drawLine(color, Offset(w * 0.20f, h * 0.40f), Offset(w * 0.80f, h * 0.40f), stroke, StrokeCap.Round)
+    drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.34f, h * 0.58f))
+    drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.66f, h * 0.58f))
+    drawLine(color, Offset(w * 0.32f, h * 0.74f), Offset(w * 0.26f, h * 0.90f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.68f, h * 0.74f), Offset(w * 0.74f, h * 0.90f), stroke, StrokeCap.Round)
+}
+
+private fun DrawScope.drawWalkGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.11f
+    val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawCircle(color, radius = w * 0.11f, center = Offset(w * 0.54f, h * 0.16f))
+    val torso = Path().apply {
+        moveTo(w * 0.50f, h * 0.34f)
+        lineTo(w * 0.46f, h * 0.58f)
+        lineTo(w * 0.30f, h * 0.86f)
+    }
+    drawPath(torso, color, style = style)
+    drawLine(color, Offset(w * 0.46f, h * 0.58f), Offset(w * 0.68f, h * 0.86f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.30f, h * 0.50f), stroke * 0.85f, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.50f, h * 0.40f), Offset(w * 0.72f, h * 0.44f), stroke * 0.85f, StrokeCap.Round)
+}
+
+private fun DrawScope.drawBikeGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.085f
+    val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    drawCircle(color, radius = w * 0.18f, center = Offset(w * 0.24f, h * 0.66f), style = style)
+    drawCircle(color, radius = w * 0.18f, center = Offset(w * 0.76f, h * 0.66f), style = style)
+    val frame = Path().apply {
+        moveTo(w * 0.24f, h * 0.66f)
+        lineTo(w * 0.42f, h * 0.34f)
+        lineTo(w * 0.64f, h * 0.34f)
+        lineTo(w * 0.76f, h * 0.66f)
+    }
+    drawPath(frame, color, style = style)
+    drawLine(color, Offset(w * 0.42f, h * 0.34f), Offset(w * 0.54f, h * 0.66f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.64f, h * 0.34f), Offset(w * 0.54f, h * 0.66f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.36f, h * 0.26f), Offset(w * 0.48f, h * 0.26f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.64f, h * 0.34f), Offset(w * 0.72f, h * 0.24f), stroke, StrokeCap.Round)
+}
 
 internal fun DrawScope.drawSearchGlyph(color: Color) {
     val stroke = size.minDimension * 0.11f

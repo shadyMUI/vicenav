@@ -28,6 +28,8 @@ data class RouteStep(
     val roundaboutExit: Int?,
     val lanes: List<LaneInfo>,
     val geometryStartIndex: Int,
+    /** Transit vehicle headsign (destination sign) for "transit" steps, else empty. */
+    val headsign: String = "",
 ) {
     /** Display road label: street name, falling back to route reference (e.g. "SR 907"). */
     val displayRoad: String
@@ -44,4 +46,6 @@ data class RouteResult(
     val steps: List<RouteStep> = emptyList(),
     val destinationName: String = "",
     val destinationLocation: GeoPoint = coordinates.last(),
+    /** Short line summary for transit routes (e.g. "M1 → 14"), empty for other modes. */
+    val summary: String = "",
 )

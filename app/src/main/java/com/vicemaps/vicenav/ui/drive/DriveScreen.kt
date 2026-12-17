@@ -66,6 +66,7 @@ import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.core.model.HudPalette
 import com.vicemaps.vicenav.map.MapController
 import com.vicemaps.vicenav.map.PoiSelection
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.ui.components.ActiveSearchBar
@@ -190,6 +191,7 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onSelectRouteOption = viewModel::selectRouteOption,
                 onAddStop = viewModel::openWaypointSearch,
                 onRemoveStop = viewModel::removeStop,
+                onSelectTravelMode = viewModel::setTravelMode,
                 onToggleSortByDistance = viewModel::toggleSortByDistance,
             ),
         )
@@ -225,6 +227,7 @@ class DriveActions(
     val onSelectRouteOption: (Int) -> Unit,
     val onAddStop: () -> Unit,
     val onRemoveStop: (Int) -> Unit,
+    val onSelectTravelMode: (TravelMode) -> Unit,
     val onToggleSortByDistance: () -> Unit,
 )
 
@@ -412,6 +415,7 @@ fun DriveScreen(
                     onSelectRouteOption = actions.onSelectRouteOption,
                     onAddStop = actions.onAddStop,
                     onRemoveStop = actions.onRemoveStop,
+                    onSelectTravelMode = actions.onSelectTravelMode,
                 )
                 is NavigationUiState.Navigating -> NavigatingOverlay(
                     state = state,
@@ -626,6 +630,7 @@ private fun RoutePreviewOverlay(
     onSelectRouteOption: (Int) -> Unit,
     onAddStop: () -> Unit,
     onRemoveStop: (Int) -> Unit,
+    onSelectTravelMode: (TravelMode) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         MapBackButton(
@@ -645,6 +650,7 @@ private fun RoutePreviewOverlay(
             onSelectRouteOption = onSelectRouteOption,
             onAddStop = onAddStop,
             onRemoveStop = onRemoveStop,
+            onSelectTravelMode = onSelectTravelMode,
             modifier = Modifier
                 .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
                 .navigationBarsPadding()

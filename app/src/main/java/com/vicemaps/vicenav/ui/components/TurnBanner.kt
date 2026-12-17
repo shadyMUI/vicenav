@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vicemaps.vicenav.navigation.ItalianManeuverFormatter
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.routing.model.LaneInfo
 import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.ui.drive.NavigationUiState
@@ -241,6 +242,8 @@ fun ManeuverIcon(
         Canvas(modifier = Modifier.matchParentSize()) {
             when {
                 type == "arrive" || type == "waypoint" -> drawArriveFlag(tint)
+                type == "transit" -> drawTravelModeGlyph(TravelMode.TRANSIT, tint)
+                type == "walk" -> drawTravelModeGlyph(TravelMode.FOOT, tint)
                 isRoundabout -> drawRoundaboutIcon(tint)
                 type == "fork" || type == "off ramp" || type == "on ramp" || type == "merge" ->
                     drawForkArrow(modifierStr, tint)

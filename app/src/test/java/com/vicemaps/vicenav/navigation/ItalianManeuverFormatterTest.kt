@@ -14,6 +14,7 @@ class ItalianManeuverFormatterTest {
         roadName: String = "",
         roadRef: String = "",
         exit: Int? = null,
+        headsign: String = "",
     ) = RouteStep(
         index = 1,
         distanceMeters = 300.0,
@@ -26,6 +27,7 @@ class ItalianManeuverFormatterTest {
         roundaboutExit = exit,
         lanes = emptyList(),
         geometryStartIndex = 1,
+        headsign = headsign,
     )
 
     @Test
@@ -77,5 +79,25 @@ class ItalianManeuverFormatterTest {
         val arrive = step(type = "arrive")
         assertEquals("Destinazione", ItalianManeuverFormatter.formatBannerInstruction(arrive))
         assertEquals("Sei arrivato a destinazione.", ItalianManeuverFormatter.formatTtsAnnouncement(arrive, null))
+    }
+
+    @Test
+    fun `formats transit and walk steps`() {
+        val transit = step(type = "transit", roadName = "M1", headsign = "sesto 1 maggio")
+        assertEquals("Prendi M1 → Sesto 1 maggio", ItalianManeuverFormatter.formatBannerInstruction(transit))
+        assertEquals("Prendi M1", ItalianManeuverFormatter.formatNextHint(transit))
+        assertEquals(
+            "Prendi M1 direzione sesto 1 maggio.",
+            ItalianManeuverFormatter.formatTtsAnnouncement(transit, 50),
+        )
+        assertEquals(
+            "Tra duecento metri, prendi M1 direzione sesto 1 maggio.",
+            ItalianManeuverFormatter.formatTtsAnnouncement(transit, 200),
+        )
+
+        val walk = step(type = "walk", roadName = "DUOMO M1")
+        assertEquals("A piedi fino a DUOMO M1", ItalianManeuverFormatter.formatBannerInstruction(walk))
+        assertEquals("A piedi fino a DUOMO M1", ItalianManeuverFormatter.formatNextHint(walk))
+        assertEquals("Prosegui a piedi fino a DUOMO M1.", ItalianManeuverFormatter.formatTtsAnnouncement(walk, 50))
     }
 }

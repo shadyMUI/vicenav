@@ -3,6 +3,7 @@ package com.vicemaps.vicenav.ui.drive
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.routing.model.LaneInfo
 import com.vicemaps.vicenav.routing.model.RouteResult
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
@@ -43,6 +44,8 @@ sealed interface NavigationUiState {
         val selectedRouteIndex: Int = 0,
         val isLoading: Boolean = false,
         val errorMessage: String? = null,
+        /** Travel profile used for this preview (car, transit, foot or bike). */
+        val mode: TravelMode = TravelMode.CAR,
     ) : NavigationUiState
 
     /** Active Turn-by-Turn navigation with turn banner, optional lanes, TTS and off-route rerouting. */

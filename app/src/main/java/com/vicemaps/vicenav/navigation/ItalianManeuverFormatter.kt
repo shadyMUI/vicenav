@@ -40,6 +40,12 @@ object ItalianManeuverFormatter {
         return when (type) {
             "arrive" -> if (road.isNotEmpty()) "Arrivo • $road" else "Destinazione"
             "waypoint" -> if (road.isNotEmpty()) "Tappa • $road" else "Tappa intermedia"
+            "walk" -> if (road.isNotEmpty()) "A piedi fino a $road" else "Prosegui a piedi"
+            "transit" -> {
+                val line = if (road.isNotEmpty()) "Prendi $road" else "Prendi il mezzo"
+                val headsign = step.headsign.trim()
+                if (headsign.isNotEmpty()) "$line → ${headsign.replaceFirstChar { it.uppercase(Locale.ITALIAN) }}" else line
+            }
             "roundabout", "rotary", "roundabout turn" -> {
                 val exit = step.roundaboutExit
                 val prefix = if (exit != null && exit > 0) {
@@ -79,8 +85,10 @@ object ItalianManeuverFormatter {
     /** Compact label for the "Poi:" sub-banner when the next maneuver is < 250 m away. */
     fun formatNextHint(step: RouteStep): String {
         val road = step.displayRoad
-        if (road.isNotEmpty()) return road
         val type = step.maneuverType.lowercase(Locale.ROOT)
+        if (type == "walk") return if (road.isNotEmpty()) "A piedi fino a $road" else "A piedi"
+        if (type == "transit") return if (road.isNotEmpty()) "Prendi $road" else "Prendi il mezzo"
+        if (road.isNotEmpty()) return road
         return when (type) {
             "arrive" -> "Destinazione"
             "waypoint" -> "Tappa intermedia"
@@ -127,6 +135,12 @@ object ItalianManeuverFormatter {
         val modifier = step.maneuverModifier?.lowercase(Locale.ROOT)
 
         return when (type) {
+            "walk" -> if (road.isNotEmpty()) "prosegui a piedi fino a $road" else "prosegui a piedi"
+            "transit" -> {
+                val line = if (road.isNotEmpty()) "prendi $road" else "prendi il mezzo pubblico"
+                val headsign = step.headsign.trim()
+                if (headsign.isNotEmpty()) "$line direzione $headsign" else line
+            }
             "roundabout", "rotary", "roundabout turn" -> {
                 val exit = step.roundaboutExit
                 if (exit != null && exit > 0) {

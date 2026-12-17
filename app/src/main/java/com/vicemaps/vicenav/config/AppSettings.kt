@@ -1,6 +1,7 @@
 package com.vicemaps.vicenav.config
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.routing.TravelMode
 import kotlinx.serialization.Serializable
 
 /**
@@ -39,4 +40,5 @@ data class AppSettings(
     val voiceMode: VoiceGuidanceMode = VoiceGuidanceMode.FULL_VOICE,
     val recentDestinations: List<RecentDestination> = emptyList(),
     val poiIconsEnabled: Boolean = true,
+    val travelMode: TravelMode = TravelMode.CAR,
 )

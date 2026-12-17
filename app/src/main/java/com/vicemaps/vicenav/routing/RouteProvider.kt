@@ -7,7 +7,8 @@ import com.vicemaps.vicenav.routing.model.RouteResult
 class RoutingException(message: String) : Exception(message)
 
 /**
- * Computes driving routes. Implementations must be main-safe.
+ * Computes routes for a [TravelMode] (car, public transport, foot or bike).
+ * Implementations must be main-safe.
  */
 interface RouteProvider {
     suspend fun route(
@@ -15,6 +16,7 @@ interface RouteProvider {
         destination: GeoPoint,
         destinationName: String = "",
         waypoints: List<GeoPoint> = emptyList(),
+        mode: TravelMode = TravelMode.CAR,
     ): RouteResult
 
     /**
@@ -26,5 +28,6 @@ interface RouteProvider {
         destination: GeoPoint,
         destinationName: String = "",
         waypoints: List<GeoPoint> = emptyList(),
-    ): List<RouteResult> = listOf(route(start, destination, destinationName, waypoints))
+        mode: TravelMode = TravelMode.CAR,
+    ): List<RouteResult> = listOf(route(start, destination, destinationName, waypoints, mode))
 }

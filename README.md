@@ -19,10 +19,11 @@ L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 - 26 categorie di icone POI (rosa, pittogramma bianco) e scheda dettagli con telefono, sito e orari da OpenStreetMap.
 - Ricerca Photon con chip rapide (carburante, parcheggio, cibo, bar, riparazioni), ricerca vocale e destinazioni recenti.
 - Navigazione turn-by-turn: banner manovra, corsie, indicazioni vocali TTS in italiano, soglie 500/200/50 m, reroute automatico.
+- Quattro modi di viaggio: auto, mezzi pubblici (bus, metro, treni), a piedi e bici.
 - Percorsi alternativi, tappe intermedie e panoramica del percorso.
 - Condivisione dell'ETA tramite link OpenStreetMap.
 - GPS reale o guida simulata, impostazioni per tema, voce e icone POI.
-- 46 unit test.
+- 53 unit test.
 
 ## Compilare
 
@@ -40,7 +41,9 @@ L'app non richiede chiavi API. Usa servizi pubblici e gratuiti:
 
 - Tile mappa: OpenFreeMap (`tiles.openfreemap.org`)
 - Ricerca e geocodifica: Photon (`photon.komoot.io`)
-- Routing: OSRM demo (`router.project-osrm.org`)
+- Routing auto: OSRM demo (`router.project-osrm.org`)
+- Routing piedi e bici: FOSSGIS (`routing.openstreetmap.de`)
+- Mezzi pubblici: Transitous (`api.transitous.org`)
 - Dettagli POI: OSM API (`api.openstreetmap.org`)
 
 Sono servizi demo senza garanzia di disponibilita'.
@@ -58,3 +61,4 @@ Sono servizi demo senza garanzia di disponibilita'.
 - Solo italiano.
 - Nessun funzionamento offline, nessun servizio in background.
 - Niente traffico in tempo reale, limite di velocita' strada o opzioni evita pedaggi/autostrade.
+- I mezzi pubblici funzionano solo dove Transitous ha orari aperti, senza tappe intermedie.

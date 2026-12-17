@@ -7,6 +7,7 @@ import com.vicemaps.vicenav.core.model.ThemeConfig
 import com.vicemaps.vicenav.core.model.TripStats
 import com.vicemaps.vicenav.core.model.VehicleState
 import com.vicemaps.vicenav.map.PoiSelection
+import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.search.PoiDetails
 import com.vicemaps.vicenav.themes.LoadedTheme
 
@@ -39,6 +40,8 @@ data class DriveUiState(
     val poiFocusSeq: Int = 0,
     /** Optional phone / website / opening hours read from OSM for the selected POI. */
     val poiDetails: PoiDetails? = null,
+    /** Travel profile used for new routes (persisted, default car). */
+    val travelMode: TravelMode = TravelMode.CAR,
 ) {
     val themeConfig: ThemeConfig?
         get() = theme?.config
