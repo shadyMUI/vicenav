@@ -837,9 +837,9 @@ private fun MapNorthBadge(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val camera by controller.camera.collectAsStateWithLifecycle()
+    val bearing by controller.mapBearing.collectAsStateWithLifecycle()
     NorthBadge(
-        mapBearingDeg = camera.bearingDeg.toFloat(),
+        mapBearingDeg = bearing.toFloat(),
         onClick = onClick,
         modifier = modifier,
     )

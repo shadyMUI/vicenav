@@ -943,11 +943,198 @@
       }
     },
     {
+      "id": "road_label_minor",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "transportation_name",
+      "minzoom": 15.0,
+      "filter": [
+        "all",
+        [
+          "match",
+          [
+            "geometry-type"
+          ],
+          [
+            "LineString",
+            "MultiLineString"
+          ],
+          true,
+          false
+        ],
+        [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "minor"
+          ],
+          true,
+          false
+        ]
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 260,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ],
+          [
+            "get",
+            "ref"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          15.0,
+          9.5,
+          17.0,
+          11.0,
+          18.5,
+          12.0
+        ],
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "viewport",
+        "text-max-angle": 30,
+        "text-padding": 4,
+        "symbol-sort-key": [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          "minor",
+          0,
+          1
+        ]
+      },
+      "paint": {
+        "text-color": "#8B93A1",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.3,
+        "text-opacity": 0.78
+      }
+    },
+    {
+      "id": "road_label_medium",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "transportation_name",
+      "minzoom": 13.0,
+      "filter": [
+        "all",
+        [
+          "match",
+          [
+            "geometry-type"
+          ],
+          [
+            "LineString",
+            "MultiLineString"
+          ],
+          true,
+          false
+        ],
+        [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "secondary",
+            "tertiary"
+          ],
+          true,
+          false
+        ]
+      ],
+      "layout": {
+        "symbol-placement": "line",
+        "symbol-spacing": 380,
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ],
+          [
+            "get",
+            "ref"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          13.0,
+          9.5,
+          15.0,
+          10.5,
+          17.0,
+          12.0,
+          18.5,
+          13.0
+        ],
+        "text-rotation-alignment": "map",
+        "text-pitch-alignment": "viewport",
+        "text-max-angle": 30,
+        "text-padding": 4,
+        "symbol-sort-key": [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          "secondary",
+          0,
+          "tertiary",
+          1,
+          2
+        ]
+      },
+      "paint": {
+        "text-color": "#8B93A1",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.3,
+        "text-opacity": 0.85
+      }
+    },
+    {
       "id": "road_label_major",
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 16,
+      "minzoom": 11.0,
       "filter": [
         "all",
         [
@@ -979,16 +1166,20 @@
       ],
       "layout": {
         "symbol-placement": "line",
-        "symbol-spacing": 600,
+        "symbol-spacing": 480,
         "text-field": [
           "coalesce",
+          [
+            "get",
+            "name"
+          ],
           [
             "get",
             "name:latin"
           ],
           [
             "get",
-            "name"
+            "ref"
           ]
         ],
         "text-font": [
@@ -1002,20 +1193,406 @@
           [
             "zoom"
           ],
-          16,
-          10,
-          18,
-          12
+          11.0,
+          10.0,
+          13.0,
+          10.8,
+          15.0,
+          11.8,
+          17.0,
+          13.0,
+          18.5,
+          14.0
         ],
         "text-rotation-alignment": "map",
         "text-pitch-alignment": "viewport",
-        "text-max-angle": 30
+        "text-max-angle": 30,
+        "text-padding": 4,
+        "symbol-sort-key": [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          "motorway",
+          0,
+          "trunk",
+          1,
+          "primary",
+          2,
+          3
+        ]
       },
       "paint": {
         "text-color": "#8B93A1",
         "text-halo-color": "#101622",
-        "text-halo-width": 1,
-        "text-opacity": 0.75
+        "text-halo-width": 1.3,
+        "text-opacity": 0.9
+      }
+    },
+    {
+      "id": "place_neighbourhood",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "minzoom": 13.0,
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "neighbourhood",
+          "hamlet",
+          "isolated_dwelling"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          13.0,
+          9.5,
+          15.0,
+          10.5,
+          17.0,
+          11.5,
+          18.5,
+          12.5
+        ],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": 4,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "rank"
+          ],
+          99
+        ],
+        "text-letter-spacing": 0.04
+      },
+      "paint": {
+        "text-color": "#8B93A1",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.4,
+        "text-opacity": 0.82
+      }
+    },
+    {
+      "id": "place_suburb",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "minzoom": 11.0,
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "suburb",
+          "quarter"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          11.0,
+          9.5,
+          13.0,
+          10.5,
+          15.0,
+          12.0,
+          17.0,
+          13.5,
+          18.5,
+          14.5
+        ],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": 4,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "rank"
+          ],
+          99
+        ],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.1
+      },
+      "paint": {
+        "text-color": "#8B93A1",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.4,
+        "text-opacity": 0.8
+      }
+    },
+    {
+      "id": "place_village",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "minzoom": 10.0,
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "village"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Regular"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          10.0,
+          9.5,
+          12.0,
+          10.5,
+          14.0,
+          12.0,
+          16.5,
+          14.0
+        ],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": 4,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "rank"
+          ],
+          99
+        ]
+      },
+      "paint": {
+        "text-color": "#CBD2DE",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.6,
+        "text-opacity": 0.95
+      }
+    },
+    {
+      "id": "place_town",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "minzoom": 7.5,
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "town"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Bold"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          7.5,
+          10.0,
+          10.0,
+          12.0,
+          13.0,
+          14.5,
+          16.0,
+          17.0
+        ],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": 6,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "rank"
+          ],
+          99
+        ]
+      },
+      "paint": {
+        "text-color": "#CBD2DE",
+        "text-halo-color": "#101622",
+        "text-halo-width": 1.8,
+        "text-opacity": 1.0
+      }
+    },
+    {
+      "id": "place_city",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "minzoom": 4.0,
+      "filter": [
+        "match",
+        [
+          "get",
+          "class"
+        ],
+        [
+          "city"
+        ],
+        true,
+        false
+      ],
+      "layout": {
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name"
+          ],
+          [
+            "get",
+            "name:latin"
+          ]
+        ],
+        "text-font": [
+          "Noto Sans Bold"
+        ],
+        "text-size": [
+          "interpolate",
+          [
+            "linear"
+          ],
+          [
+            "zoom"
+          ],
+          4.0,
+          11.0,
+          7.0,
+          13.5,
+          10.0,
+          16.0,
+          13.0,
+          19.0,
+          16.0,
+          21.0
+        ],
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": 6,
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "symbol-sort-key": [
+          "coalesce",
+          [
+            "get",
+            "rank"
+          ],
+          99
+        ]
+      },
+      "paint": {
+        "text-color": "#CBD2DE",
+        "text-halo-color": "#101622",
+        "text-halo-width": 2.0,
+        "text-opacity": 1.0
       }
     }
   ]

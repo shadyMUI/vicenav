@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,9 +90,6 @@ private const val ROUTE_ORIGIN_LAYER_ID = "vicenav-origin-layer"
 private const val ROUTE_DEST_SOURCE_ID = "vicenav-dest-source"
 private const val ROUTE_DEST_LAYER_ID = "vicenav-dest-layer"
 
-/** Street-name layer of the bundled styles, hidden while following in driving mode. */
-private const val ROAD_LABEL_LAYER_ID = "road_label_major"
-
 /** Vector source id used by the bundled OpenFreeMap styles (OpenMapTiles schema). */
 private const val OPENMAPTILES_SOURCE_ID = "openmaptiles"
 private const val POI_SOURCE_LAYER = "poi"
@@ -160,7 +156,6 @@ fun MapPanel(
     val currentPoiIconsEnabled by rememberUpdatedState(poiIconsEnabled)
     val currentPoiLabelsEnabled by rememberUpdatedState(poiLabelsEnabled)
     val currentSelectedPoi by rememberUpdatedState(selectedPoi)
-    val following by controller.isFollowing.collectAsState()
 
     val mapView = remember {
         MapView(context).apply { onCreate(null) }
@@ -284,6 +279,9 @@ fun MapPanel(
                 currentOnMapLongPress(GeoPoint(latLng.latitude, latLng.longitude))
                 true
             }
+            map.addOnCameraMoveListener {
+                controller.onMapBearingChanged(map.cameraPosition.bearing.toDouble())
+            }
             map.addOnCameraIdleListener {
                 if (!controller.isFollowing.value) {
                     val position = map.cameraPosition
@@ -330,13 +328,6 @@ fun MapPanel(
             installPlayerLayer(style, context)
             loadedStyle = style
         }
-    }
-
-    // Hide street labels while following in driving mode; show while exploring.
-    LaunchedEffect(loadedStyle, following) {
-        loadedStyle?.getLayer(ROAD_LABEL_LAYER_ID)?.setProperties(
-            PropertyFactory.visibility(if (following) Property.NONE else Property.VISIBLE),
-        )
     }
 
     // POI visibility: icons follow the persisted setting; names only in Explore/Searching
@@ -536,7 +527,7 @@ fun MapPanel(
                 val marker = controller.marker.value
                 if (marker != null && marker != lastMarker && playerSource != null) {
                     playerSource.setGeoJson(Feature.fromGeometry(Point.fromLngLat(marker.lon, marker.lat)))
-                    playerLayer?.setProperties(PropertyFactory.iconRotate(marker.bearingDeg.toFloat()))
+                    playerLayer?.setProperties(PropertyFactory.iconRotate(marker.puckBearingDeg.toFloat()))
                     lastMarker = marker
                 }
 

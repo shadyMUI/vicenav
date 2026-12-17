@@ -24,6 +24,8 @@ data class MarkerState(
     val lat: Double,
     val lon: Double,
     val bearingDeg: Double,
+    /** Heading used to draw the location puck: device compass when stopped, travel bearing otherwise. */
+    val puckBearingDeg: Double = bearingDeg,
 )
 
 /**
@@ -55,6 +57,8 @@ data class MapCameraConfig(
     val pitchTauSeconds: Double = 1.10,
     val recenterTauSeconds: Double = 0.35,
     val vehicleScreenY: Float = 0.68f,
+    val deviceHeadingTauSeconds: Double = 0.12,
+    val deviceHeadingMaxSpeedKmh: Float = 5f,
 )
 
 /**
@@ -85,8 +89,15 @@ class MapController(
     private val _marker = MutableStateFlow<MarkerState?>(null)
     val marker: StateFlow<MarkerState?> = _marker.asStateFlow()
 
+    private val _mapBearing = MutableStateFlow(normalizeBearing(initialCamera.bearingDeg))
+    /** Live map rotation (degrees clockwise from north), updated on every camera move. */
+    val mapBearing: StateFlow<Double> = _mapBearing.asStateFlow()
+
     private var target: MapCameraState? = null
     private var hasFix = false
+    private var lastSpeedKmh = 0f
+    private var deviceHeadingDeg: Float? = null
+    private var smoothedDeviceHeadingDeg: Double? = null
 
     // Camera minus marker, decaying to zero after a recenter so the camera glides back.
     private var offsetLat = 0.0
@@ -98,6 +109,7 @@ class MapController(
      * onto the vehicle; later fixes become the target for [tick].
      */
     fun onLocation(state: VehicleState) {
+        lastSpeedKmh = state.speedKmh
         val span = (config.speedRangeKmh - config.lowSpeedFloorKmh).coerceAtLeast(1f)
         val speedRatio = ((state.speedKmh - config.lowSpeedFloorKmh) / span).coerceIn(0f, 1f).toDouble()
         val nextTarget = MapCameraState(
@@ -111,8 +123,33 @@ class MapController(
         target = nextTarget
         if (!hasFix) {
             hasFix = true
-            _marker.value = MarkerState(nextTarget.lat, nextTarget.lon, nextTarget.bearingDeg)
+            _marker.value = MarkerState(
+                lat = nextTarget.lat,
+                lon = nextTarget.lon,
+                bearingDeg = nextTarget.bearingDeg,
+                puckBearingDeg = puckBearingFor(nextTarget.bearingDeg),
+            )
             if (_isFollowing.value) _camera.value = nextTarget
+        }
+    }
+
+    /** Called by the map renderer on every camera move so the compass follows rotations live. */
+    fun onMapBearingChanged(bearingDeg: Double) {
+        val normalized = normalizeBearing(bearingDeg)
+        if (_mapBearing.value != normalized) _mapBearing.value = normalized
+    }
+
+    /**
+     * Device pointing direction in degrees clockwise from north (rotation vector sensor), or
+     * `null` to rotate the puck with the travel bearing only (simulation or no sensor).
+     */
+    fun setDeviceHeading(deg: Float?) {
+        val normalized = deg?.takeIf { it.isFinite() }?.let { normalizeBearing(it.toDouble()) }
+        deviceHeadingDeg = normalized?.toFloat()
+        if (normalized == null) {
+            smoothedDeviceHeadingDeg = null
+        } else if (smoothedDeviceHeadingDeg == null) {
+            smoothedDeviceHeadingDeg = normalized
         }
     }
 
@@ -158,7 +195,10 @@ class MapController(
         offsetBearing = 0.0
         _marker.value = null
         _isFollowing.value = true
+        lastSpeedKmh = 0f
+        smoothedDeviceHeadingDeg = deviceHeadingDeg?.toDouble()
         _camera.value = initialCamera
+        _mapBearing.value = normalizeBearing(initialCamera.bearingDeg)
     }
 
     /**
@@ -175,10 +215,13 @@ class MapController(
         if (dt <= 0.0) return current
 
         val positionAlpha = alpha(dt, config.positionTauSeconds)
+        val travelBearing = lerpAngle(pose.bearingDeg, goal.bearingDeg, alpha(dt, config.bearingTauSeconds))
+        updateDeviceHeading(dt)
         val nextPose = MarkerState(
             lat = lerp(pose.lat, goal.lat, positionAlpha),
             lon = lerp(pose.lon, goal.lon, positionAlpha),
-            bearingDeg = lerpAngle(pose.bearingDeg, goal.bearingDeg, alpha(dt, config.bearingTauSeconds)),
+            bearingDeg = travelBearing,
+            puckBearingDeg = puckBearingFor(travelBearing),
         )
         _marker.value = nextPose
         if (!_isFollowing.value) return current
@@ -201,6 +244,29 @@ class MapController(
 
     private fun alpha(dt: Double, tau: Double): Double =
         1.0 - exp(-dt / tau.coerceAtLeast(MIN_TAU_SECONDS))
+
+    private fun updateDeviceHeading(dt: Double) {
+        val raw = deviceHeadingDeg?.toDouble()
+        if (raw == null) {
+            smoothedDeviceHeadingDeg = null
+            return
+        }
+        val current = smoothedDeviceHeadingDeg
+        smoothedDeviceHeadingDeg = if (current == null) {
+            raw
+        } else {
+            lerpAngle(current, raw, alpha(dt, config.deviceHeadingTauSeconds))
+        }
+    }
+
+    private fun puckBearingFor(travelBearingDeg: Double): Double {
+        val heading = smoothedDeviceHeadingDeg
+        return if (heading != null && lastSpeedKmh < config.deviceHeadingMaxSpeedKmh) {
+            heading
+        } else {
+            travelBearingDeg
+        }
+    }
 
     companion object {
         private const val MAX_TICK_SECONDS = 0.2

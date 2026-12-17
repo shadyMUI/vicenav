@@ -11,6 +11,7 @@ import com.vicemaps.vicenav.config.VoiceGuidanceMode
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.core.model.TripStats
 import com.vicemaps.vicenav.core.model.VehicleState
+import com.vicemaps.vicenav.location.DeviceHeadingTracker
 import com.vicemaps.vicenav.location.GpsLocationTracker
 import com.vicemaps.vicenav.location.LocationTracker
 import com.vicemaps.vicenav.location.MockDriveTracker
@@ -68,6 +69,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val osmDetails = OsmDetailsRepository()
     private val routeProvider: RouteProvider = OsrmRouteProvider()
     private val voiceGuidance = VoiceGuidanceManager(application)
+    private val deviceHeadingTracker = DeviceHeadingTracker(application)
     private val tripTracker = TripTracker()
     private val mockRoute = MockRoute.SouthBeachLoop
     private val loopOverlay = RouteOverlay(points = mockRoute.points, mode = RouteOverlayMode.LOOP)
@@ -145,6 +147,10 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            deviceHeadingTracker.headingDeg.collect { syncDeviceHeading() }
+        }
+
+        viewModelScope.launch {
             queryFlow
                 .debounce(SEARCH_DEBOUNCE_MILLIS)
                 .collectLatest { query ->
@@ -157,6 +163,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        deviceHeadingTracker.stop()
         activeTracker.value?.stop()
         voiceGuidance.shutdown()
     }
@@ -164,12 +171,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     /** Forwarded from the host lifecycle ON_START. */
     fun onHostStarted() {
         hostStarted = true
+        deviceHeadingTracker.start()
         refreshTracking()
     }
 
     /** Forwarded from the host lifecycle ON_STOP. */
     fun onHostStopped() {
         hostStarted = false
+        deviceHeadingTracker.stop()
         activeTracker.value?.stop()
     }
 
@@ -1070,6 +1079,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 activeTracker.value = null
                 resetSession()
             }
+            syncDeviceHeading()
             return
         }
 
@@ -1094,6 +1104,17 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             desired.stop()
         }
+        syncDeviceHeading()
+    }
+
+    /** The puck follows the phone compass only with real GPS; the simulator uses travel bearing. */
+    private fun syncDeviceHeading() {
+        val heading = if (activeTracker.value is GpsLocationTracker) {
+            deviceHeadingTracker.headingDeg.value
+        } else {
+            null
+        }
+        mapController.setDeviceHeading(heading)
     }
 
     private fun resetSession() {

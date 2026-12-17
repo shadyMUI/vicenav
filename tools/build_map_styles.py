@@ -5,6 +5,11 @@ Run from the repository root:
 
 Writes app/src/main/assets/themes/vice_day/style.json and vice_night/style.json.
 Both styles share the same layer structure; only the palettes and building settings differ.
+
+Labels follow a Google Maps-like hierarchy: cities -> towns -> villages -> suburbs/quarters ->
+neighbourhoods, and highways -> primary -> secondary/tertiary -> minor streets. Each layer has
+its own minzoom so names appear progressively while zooming in; layers added later win symbol
+collisions, so the most important names stay on screen.
 """
 
 import json
@@ -38,6 +43,7 @@ DAY = {
     "building_height_scale": 0.45,
     "label": "#5E5D5A",
     "label_halo": "#CECBC6",
+    "place_label": "#383734",
     "light_intensity": 0.22,
 }
 
@@ -66,6 +72,7 @@ NIGHT = {
     "building_height_scale": 0.3,
     "label": "#8B93A1",
     "label_halo": "#101622",
+    "place_label": "#CBD2DE",
     "light_intensity": 0.12,
 }
 
@@ -80,6 +87,23 @@ def width(*stops):
     for zoom, value in stops:
         expression += [zoom, value]
     return expression
+
+
+def zoom_ramp(stops):
+    """Linear zoom -> value ramp (font sizes of labels)."""
+    expression = ["interpolate", ["linear"], ["zoom"]]
+    for zoom, value in stops:
+        expression += [zoom, value]
+    return expression
+
+
+def class_sort(classes):
+    """Sort key that keeps the classes in the given order (0 = highest priority)."""
+    args = []
+    for index, name in enumerate(classes):
+        args += [name, index]
+    args.append(len(classes))
+    return ["match", ["get", "class"], *args]
 
 
 def road(layer_id, classes, color, widths, minzoom, extra_filter=None):
@@ -100,6 +124,101 @@ def road(layer_id, classes, color, widths, minzoom, extra_filter=None):
             "line-opacity": TUNNEL_OPACITY,
         },
     }
+
+
+def road_label(layer_id, classes, color, halo, sizes, minzoom, spacing, opacity):
+    return {
+        "id": layer_id,
+        "type": "symbol",
+        "source": "openmaptiles",
+        "source-layer": "transportation_name",
+        "minzoom": minzoom,
+        "filter": ["all", LINES, ["match", ["get", "class"], classes, True, False]],
+        "layout": {
+            "symbol-placement": "line",
+            "symbol-spacing": spacing,
+            "text-field": ["coalesce", ["get", "name"], ["get", "name:latin"], ["get", "ref"]],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": zoom_ramp(sizes),
+            "text-rotation-alignment": "map",
+            "text-pitch-alignment": "viewport",
+            "text-max-angle": 30,
+            "text-padding": 4,
+            "symbol-sort-key": class_sort(classes),
+        },
+        "paint": {
+            "text-color": color,
+            "text-halo-color": halo,
+            "text-halo-width": 1.3,
+            "text-opacity": opacity,
+        },
+    }
+
+
+def place_label(layer_id, classes, color, halo, sizes, minzoom, font, halo_width, opacity,
+                uppercase=False, letter_spacing=None, padding=4):
+    layout = {
+        "text-field": ["coalesce", ["get", "name"], ["get", "name:latin"]],
+        "text-font": [font],
+        "text-size": zoom_ramp(sizes),
+        "text-max-width": 8,
+        "text-anchor": "center",
+        "text-padding": padding,
+        "text-allow-overlap": False,
+        "text-ignore-placement": False,
+        "symbol-sort-key": ["coalesce", ["get", "rank"], 99],
+    }
+    if uppercase:
+        layout["text-transform"] = "uppercase"
+    if letter_spacing is not None:
+        layout["text-letter-spacing"] = letter_spacing
+    return {
+        "id": layer_id,
+        "type": "symbol",
+        "source": "openmaptiles",
+        "source-layer": "place",
+        "minzoom": minzoom,
+        "filter": ["match", ["get", "class"], classes, True, False],
+        "layout": layout,
+        "paint": {
+            "text-color": color,
+            "text-halo-color": halo,
+            "text-halo-width": halo_width,
+            "text-opacity": opacity,
+        },
+    }
+
+
+def label_layers(p):
+    """Label layers, low priority first: later layers win symbol collisions."""
+    road_color = p["label"]
+    place_color = p["place_label"]
+    halo = p["label_halo"]
+    return [
+        # --- Streets: minor roads appear last, highways first.
+        road_label("road_label_minor", ["minor"], road_color, halo,
+                   [(15.0, 9.5), (17.0, 11.0), (18.5, 12.0)], 15.0, 260, 0.78),
+        road_label("road_label_medium", ["secondary", "tertiary"], road_color, halo,
+                   [(13.0, 9.5), (15.0, 10.5), (17.0, 12.0), (18.5, 13.0)], 13.0, 380, 0.85),
+        road_label("road_label_major", ["motorway", "trunk", "primary"], road_color, halo,
+                   [(11.0, 10.0), (13.0, 10.8), (15.0, 11.8), (17.0, 13.0), (18.5, 14.0)], 11.0, 480, 0.9),
+        # --- Places: neighbourhoods first, then villages, towns and cities on top.
+        place_label("place_neighbourhood", ["neighbourhood", "hamlet", "isolated_dwelling"],
+                    road_color, halo, [(13.0, 9.5), (15.0, 10.5), (17.0, 11.5), (18.5, 12.5)], 13.0,
+                    "Noto Sans Regular", 1.4, 0.82, letter_spacing=0.04),
+        place_label("place_suburb", ["suburb", "quarter"], road_color, halo,
+                    [(11.0, 9.5), (13.0, 10.5), (15.0, 12.0), (17.0, 13.5), (18.5, 14.5)], 11.0,
+                    "Noto Sans Regular", 1.4, 0.8, uppercase=True, letter_spacing=0.1),
+        place_label("place_village", ["village"], place_color, halo,
+                    [(10.0, 9.5), (12.0, 10.5), (14.0, 12.0), (16.5, 14.0)], 10.0,
+                    "Noto Sans Regular", 1.6, 0.95),
+        place_label("place_town", ["town"], place_color, halo,
+                    [(7.5, 10.0), (10.0, 12.0), (13.0, 14.5), (16.0, 17.0)], 7.5,
+                    "Noto Sans Bold", 1.8, 1.0, padding=6),
+        place_label("place_city", ["city"], place_color, halo,
+                    [(4.0, 11.0), (7.0, 13.5), (10.0, 16.0), (13.0, 19.0), (16.0, 21.0)], 4.0,
+                    "Noto Sans Bold", 2.0, 1.0, padding=6),
+    ]
 
 
 def build(p):
@@ -251,31 +370,7 @@ def build(p):
                 "fill-extrusion-vertical-gradient": False,
             },
         },
-        {
-            # Only the large roads keep a (small, subtle) name; everything else stays unlabeled.
-            "id": "road_label_major",
-            "type": "symbol",
-            "source": "openmaptiles",
-            "source-layer": "transportation_name",
-            "minzoom": 16,
-            "filter": ["all", LINES, ["match", ["get", "class"], ["motorway", "trunk", "primary"], True, False]],
-            "layout": {
-                "symbol-placement": "line",
-                "symbol-spacing": 600,
-                "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
-                "text-font": ["Noto Sans Regular"],
-                "text-size": ["interpolate", ["linear"], ["zoom"], 16, 10, 18, 12],
-                "text-rotation-alignment": "map",
-                "text-pitch-alignment": "viewport",
-                "text-max-angle": 30,
-            },
-            "paint": {
-                "text-color": p["label"],
-                "text-halo-color": p["label_halo"],
-                "text-halo-width": 1,
-                "text-opacity": 0.75,
-            },
-        },
+        *label_layers(p),
     ]
 
     return {
