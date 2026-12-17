@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Route line: light edge + pink core -->
+    <path
+        android:strokeColor="#FFE0F0"
+        android:strokeWidth="10"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M54,70C54,56 46,50 50,36" />
+    <path
+        android:strokeColor="#FF4D9E"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M54,70C54,56 46,50 50,36" />
+
+    <!-- Next route point -->
+    <path
+        android:fillColor="#0B0C0E"
+        android:pathData="M50,27a7,7 0,1 0,0.01 0z" />
+    <path
+        android:fillColor="#FF4D9E"
+        android:pathData="M50,29.5a4.5,4.5 0,1 0,0.01 0z" />
+
+    <!-- Vehicle cursor: black disc, light rim, white arrow -->
+    <path
+        android:fillColor="#D9DADC"
+        android:pathData="M54,58a13,13 0,1 0,0.01 0z" />
+    <path
+        android:fillColor="#0B0C0E"
+        android:pathData="M54,59.5a11.5,11.5 0,1 0,0.01 0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,63L60.5,77L54,73.5L47.5,77Z" />
+</vector>

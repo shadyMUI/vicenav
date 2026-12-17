@@ -1,0 +1,852 @@
+package com.vicemaps.vicenav.ui.drive
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.ThemeMode
+import com.vicemaps.vicenav.config.VoiceGuidanceMode
+import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.core.model.HudPalette
+import com.vicemaps.vicenav.map.MapController
+import com.vicemaps.vicenav.map.PoiSelection
+import com.vicemaps.vicenav.search.PlaceSuggestion
+import com.vicemaps.vicenav.search.QuickSearchCategory
+import com.vicemaps.vicenav.ui.components.ActiveSearchBar
+import com.vicemaps.vicenav.ui.components.ArrivedCard
+import com.vicemaps.vicenav.ui.components.ExploreSearchBar
+import com.vicemaps.vicenav.ui.components.HudLabel
+import com.vicemaps.vicenav.ui.components.MapBackButton
+import com.vicemaps.vicenav.ui.components.NavigationEtaBar
+import com.vicemaps.vicenav.ui.components.NavigationRightActions
+import com.vicemaps.vicenav.ui.components.NorthBadge
+import com.vicemaps.vicenav.ui.components.PermissionCard
+import com.vicemaps.vicenav.ui.components.PoiCard
+import com.vicemaps.vicenav.ui.components.QuickCategoryRow
+import com.vicemaps.vicenav.ui.components.QuickSettingsPanel
+import com.vicemaps.vicenav.ui.components.RecenterButton
+import com.vicemaps.vicenav.ui.components.RoutePreviewCard
+import com.vicemaps.vicenav.ui.components.SearchResultsDropdown
+import com.vicemaps.vicenav.ui.components.Speedometer
+import com.vicemaps.vicenav.ui.components.TripStatsLine
+import com.vicemaps.vicenav.ui.components.TurnByTurnBanner
+import com.vicemaps.vicenav.ui.components.formatArrivalClock
+import com.vicemaps.vicenav.ui.components.formatDistance
+import com.vicemaps.vicenav.ui.components.formatTravelTime
+import com.vicemaps.vicenav.ui.theme.LocalVicePalette
+import com.vicemaps.vicenav.ui.theme.ViceNavTheme
+import java.util.Locale
+
+/**
+ * Stateful entry point: permission handling, host lifecycle hooks and theme selection.
+ */
+@Composable
+fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var pendingGpsSwitch by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            hasLocationPermission(context)
+        hasPermission = granted
+        if (pendingGpsSwitch && granted) {
+            viewModel.setMockMode(false)
+        }
+        pendingGpsSwitch = false
+    }
+
+    LaunchedEffect(hasPermission) {
+        viewModel.setLocationPermission(hasPermission)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onHostStarted()
+                Lifecycle.Event.ON_STOP -> viewModel.onHostStopped()
+                Lifecycle.Event.ON_RESUME -> hasPermission = hasLocationPermission(context)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            viewModel.onHostStarted()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val requestGps: () -> Unit = {
+        if (hasLocationPermission(context)) {
+            hasPermission = true
+            viewModel.setLocationPermission(true)
+            viewModel.setMockMode(false)
+        } else {
+            pendingGpsSwitch = true
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
+
+    val paletteConfig = state.themeConfig?.hud ?: HudPalette.Fallback
+    ViceNavTheme(palette = paletteConfig) {
+        DriveScreen(
+            state = state,
+            mapController = viewModel.mapController,
+            actions = DriveActions(
+                onRecenter = viewModel::recenterCamera,
+                onResetNorth = viewModel::resetNorth,
+                onUserGesture = viewModel::onUserGesture,
+                onMapLongPress = viewModel::onMapLongPress,
+                onPoiSelected = viewModel::onPoiSelected,
+                onPoiCleared = viewModel::clearPoiSelection,
+                onPoiDirections = viewModel::navigateToSelectedPoi,
+                onTogglePoiIcons = viewModel::setPoiIconsEnabled,
+                onSelectGps = requestGps,
+                onSelectMock = { viewModel.setMockMode(true) },
+                onSelectThemeMode = viewModel::setThemeMode,
+                onSelectVoiceMode = viewModel::setVoiceMode,
+                onCycleVoiceMode = viewModel::cycleVoiceMode,
+                onToggleOverview = viewModel::toggleOverviewMode,
+                onStartSimulation = { viewModel.setMockMode(true) },
+                onOpenSearch = { viewModel.openSearch(openKeyboard = true) },
+                onCloseSearch = viewModel::closeSearch,
+                onQueryChange = viewModel::onQueryChange,
+                onSelectCategory = viewModel::searchQuickCategory,
+                onSelectDestination = { viewModel.selectDestination(it) },
+                onSelectRecent = viewModel::selectRecentDestination,
+                onRemoveRecent = viewModel::removeRecentDestination,
+                onStartNavigation = viewModel::startNavigation,
+                onRetryRouting = viewModel::retryRouting,
+                onExitNavigation = viewModel::exitNavigation,
+                onSelectRouteOption = viewModel::selectRouteOption,
+                onAddStop = viewModel::openWaypointSearch,
+                onRemoveStop = viewModel::removeStop,
+                onToggleSortByDistance = viewModel::toggleSortByDistance,
+            ),
+        )
+    }
+}
+
+class DriveActions(
+    val onRecenter: () -> Unit,
+    val onResetNorth: () -> Unit,
+    val onUserGesture: () -> Unit,
+    val onMapLongPress: (GeoPoint) -> Unit,
+    val onPoiSelected: (PoiSelection) -> Unit,
+    val onPoiCleared: () -> Unit,
+    val onPoiDirections: () -> Unit,
+    val onTogglePoiIcons: (Boolean) -> Unit,
+    val onSelectGps: () -> Unit,
+    val onSelectMock: () -> Unit,
+    val onSelectThemeMode: (ThemeMode) -> Unit,
+    val onSelectVoiceMode: (VoiceGuidanceMode) -> Unit,
+    val onCycleVoiceMode: () -> Unit,
+    val onToggleOverview: () -> Unit,
+    val onStartSimulation: () -> Unit,
+    val onOpenSearch: () -> Unit,
+    val onCloseSearch: () -> Unit,
+    val onQueryChange: (String) -> Unit,
+    val onSelectCategory: (QuickSearchCategory) -> Unit,
+    val onSelectDestination: (PlaceSuggestion) -> Unit,
+    val onSelectRecent: (RecentDestination) -> Unit,
+    val onRemoveRecent: (String) -> Unit,
+    val onStartNavigation: () -> Unit,
+    val onRetryRouting: () -> Unit,
+    val onExitNavigation: () -> Unit,
+    val onSelectRouteOption: (Int) -> Unit,
+    val onAddStop: () -> Unit,
+    val onRemoveStop: (Int) -> Unit,
+    val onToggleSortByDistance: () -> Unit,
+)
+
+/**
+ * Full-screen map with Google Maps ergonomics and GTA 6 minimal aesthetics, supporting all 5
+ * states (Explore, Searching, RoutePreview, Navigating, Arrived) in both Portrait and Landscape.
+ */
+@Composable
+fun DriveScreen(
+    state: DriveUiState,
+    mapController: MapController,
+    actions: DriveActions,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalVicePalette.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val searchFocusRequester = remember { FocusRequester() }
+
+    var settingsOpen by remember { mutableStateOf(false) }
+
+    val nav = state.navigation
+    LaunchedEffect(nav::class) {
+        if (nav !is NavigationUiState.Explore) settingsOpen = false
+    }
+    LaunchedEffect(nav) {
+        if (nav is NavigationUiState.Searching && nav.openKeyboard) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    BackHandler(
+        enabled = settingsOpen ||
+            nav is NavigationUiState.Searching ||
+            nav is NavigationUiState.RoutePreview ||
+            nav is NavigationUiState.Arrived ||
+            (nav is NavigationUiState.Explore && state.selectedPoi != null),
+    ) {
+        when {
+            settingsOpen -> settingsOpen = false
+            nav is NavigationUiState.Searching -> {
+                focusManager.clearFocus()
+                actions.onCloseSearch()
+            }
+            nav is NavigationUiState.RoutePreview || nav is NavigationUiState.Arrived ->
+                actions.onExitNavigation()
+            nav is NavigationUiState.Explore && state.selectedPoi != null ->
+                actions.onPoiCleared()
+        }
+    }
+
+    val statusBarTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val navBarBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+
+    // Inner safe rectangle excluding top banners, bottom bars and side edges for the off-screen
+    // pink waypoint dot and route bounds framing.
+    val safeTop = when (nav) {
+        is NavigationUiState.Navigating -> if (isLandscape) statusBarTop + 20.dp else statusBarTop + 148.dp
+        is NavigationUiState.RoutePreview -> statusBarTop + 80.dp
+        else -> statusBarTop + 120.dp
+    }
+    val safeBottom = when (nav) {
+        is NavigationUiState.RoutePreview -> if (isLandscape) navBarBottom + 24.dp else navBarBottom + 290.dp
+        is NavigationUiState.Navigating -> if (isLandscape) navBarBottom + 24.dp else navBarBottom + 104.dp
+        else -> navBarBottom + 90.dp
+    }
+    val safeLeft = if (isLandscape && (nav is NavigationUiState.Navigating || nav is NavigationUiState.RoutePreview)) {
+        360.dp
+    } else {
+        20.dp
+    }
+    val safeRight = if (nav is NavigationUiState.Navigating) 68.dp else 20.dp
+
+    val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+
+    Box(modifier = modifier.fillMaxSize().background(palette.background)) {
+        MapPanel(
+            theme = state.theme,
+            controller = mapController,
+            routeOverlay = state.routeOverlay,
+            northResetSeq = state.northResetSeq,
+            overviewSeq = state.overviewSeq,
+            poiIconsEnabled = state.poiIconsEnabled,
+            poiLabelsEnabled = nav is NavigationUiState.Explore || nav is NavigationUiState.Searching,
+            poiClickEnabled = nav is NavigationUiState.Explore,
+            selectedPoi = state.selectedPoi,
+            poiFocusSeq = state.poiFocusSeq,
+            onPoiSelected = actions.onPoiSelected,
+            onPoiCleared = actions.onPoiCleared,
+            attributionTint = palette.muted.toArgb(),
+            onUserGesture = actions.onUserGesture,
+            onMapLongPress = actions.onMapLongPress,
+            modifier = Modifier.fillMaxSize(),
+            safeTop = safeTop,
+            safeBottom = safeBottom,
+            safeLeft = safeLeft,
+            safeRight = safeRight,
+        )
+
+        // Subtle vertical gradient in top 72 dp (only in EXPLORE) for Android status bar legibility.
+        if (nav is NavigationUiState.Explore) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(statusBarTop + 72.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.45f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+        }
+
+        if (!state.isDriving) {
+            PermissionCard(
+                onEnableGps = actions.onSelectGps,
+                onStartSimulation = actions.onStartSimulation,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp),
+            )
+        } else {
+            // Tap-outside scrim closes Settings dropdown or Searching state.
+            if (settingsOpen || nav is NavigationUiState.Searching) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                settingsOpen = false
+                                if (nav is NavigationUiState.Searching) {
+                                    focusManager.clearFocus()
+                                    actions.onCloseSearch()
+                                }
+                            },
+                        ),
+                )
+            }
+
+            when (nav) {
+                is NavigationUiState.Explore -> ExploreOverlay(
+                    state = state,
+                    mapController = mapController,
+                    actions = actions,
+                    settingsOpen = settingsOpen,
+                    isLandscape = isLandscape,
+                    horizontalInsets = horizontalInsets,
+                    onToggleSettings = { settingsOpen = !settingsOpen },
+                )
+                is NavigationUiState.Searching -> SearchingOverlay(
+                    searching = nav,
+                    recents = state.recentDestinations,
+                    isLandscape = isLandscape,
+                    horizontalInsets = horizontalInsets,
+                    focusRequester = searchFocusRequester,
+                    onBack = {
+                        focusManager.clearFocus()
+                        actions.onCloseSearch()
+                    },
+                    onQueryChange = actions.onQueryChange,
+                    onSelectSuggestion = { suggestion ->
+                        focusManager.clearFocus()
+                        actions.onSelectDestination(suggestion)
+                    },
+                    onSelectRecent = { recent ->
+                        focusManager.clearFocus()
+                        actions.onSelectRecent(recent)
+                    },
+                    onRemoveRecent = actions.onRemoveRecent,
+                    onToggleSort = actions.onToggleSortByDistance,
+                )
+                is NavigationUiState.RoutePreview -> RoutePreviewOverlay(
+                    preview = nav,
+                    isLandscape = isLandscape,
+                    horizontalInsets = horizontalInsets,
+                    onStart = actions.onStartNavigation,
+                    onRetry = actions.onRetryRouting,
+                    onCancel = actions.onExitNavigation,
+                    onSelectRouteOption = actions.onSelectRouteOption,
+                    onAddStop = actions.onAddStop,
+                    onRemoveStop = actions.onRemoveStop,
+                )
+                is NavigationUiState.Navigating -> NavigatingOverlay(
+                    state = state,
+                    navigating = nav,
+                    mapController = mapController,
+                    actions = actions,
+                    isLandscape = isLandscape,
+                    horizontalInsets = horizontalInsets,
+                )
+                is NavigationUiState.Arrived -> ArrivedOverlay(
+                    arrived = nav,
+                    speedKmh = state.vehicle?.speedKmh ?: 0f,
+                    mapController = mapController,
+                    isLandscape = isLandscape,
+                    horizontalInsets = horizontalInsets,
+                    onResetNorth = actions.onResetNorth,
+                    onFinish = actions.onExitNavigation,
+                )
+            }
+        }
+
+        if (state.theme == null) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(palette.background),
+                contentAlignment = Alignment.Center,
+            ) {
+                HudLabel(text = "ViceNav", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreOverlay(
+    state: DriveUiState,
+    mapController: MapController,
+    actions: DriveActions,
+    settingsOpen: Boolean,
+    isLandscape: Boolean,
+    horizontalInsets: WindowInsets,
+    onToggleSettings: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        val selectedPoi = state.selectedPoi
+        val liftForPoiCard = selectedPoi != null && !isLandscape
+        val poiCardLift = if (state.poiDetails != null) 248.dp else 156.dp
+
+        // Top search bar + quick POI chips + optional settings panel.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .then(if (isLandscape) Modifier.widthIn(max = 420.dp) else Modifier.fillMaxWidth())
+                .statusBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(top = 12.dp),
+        ) {
+            ExploreSearchBar(
+                settingsOpen = settingsOpen,
+                onOpenSearch = actions.onOpenSearch,
+                onSettingsClick = onToggleSettings,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            if (settingsOpen) {
+                QuickSettingsPanel(
+                    isMockMode = state.isMockMode,
+                    onSelectGps = actions.onSelectGps,
+                    onSelectMock = actions.onSelectMock,
+                    themeMode = state.themeMode,
+                    onSelectThemeMode = actions.onSelectThemeMode,
+                    voiceMode = state.voiceMode,
+                    onSelectVoiceMode = actions.onSelectVoiceMode,
+                    poiIconsEnabled = state.poiIconsEnabled,
+                    onTogglePoiIcons = actions.onTogglePoiIcons,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(top = 6.dp, end = 12.dp),
+                )
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                QuickCategoryRow(onSelectCategory = actions.onSelectCategory)
+            }
+        }
+
+        // Right action column: Recenter button (88 dp from bottom, 12 dp from right).
+        RecenterButton(
+            onClick = actions.onRecenter,
+            description = "Ricentra la camera sul veicolo",
+            following = state.isFollowingCamera,
+            highlightBorder = !state.isFollowingCamera,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(end = 12.dp, bottom = if (liftForPoiCard) poiCardLift else 88.dp),
+        )
+
+        // Bottom-left: Speedometer stacked 10 dp above upright North compass (52 dp from safe bottom).
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(start = 16.dp, bottom = if (liftForPoiCard) poiCardLift else 52.dp),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Speedometer(speedKmh = state.vehicle?.speedKmh ?: 0f)
+            MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
+        }
+
+        // Bottom center: minimal floating stats line, replaced by the POI mini-card when a POI is tapped.
+        if (selectedPoi == null) {
+            TripStatsLine(
+                stats = state.stats,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+            )
+        } else {
+            val distance = state.vehicle?.let { vehicle ->
+                GeoPoint(vehicle.lat, vehicle.lon).distanceTo(selectedPoi.location)
+            }
+            PoiCard(
+                poi = selectedPoi,
+                distanceMeters = distance,
+                details = state.poiDetails,
+                onDirections = actions.onPoiDirections,
+                onClose = actions.onPoiCleared,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .widthIn(max = if (isLandscape) 420.dp else 520.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchingOverlay(
+    searching: NavigationUiState.Searching,
+    recents: List<RecentDestination>,
+    isLandscape: Boolean,
+    horizontalInsets: WindowInsets,
+    focusRequester: FocusRequester,
+    onBack: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSelectSuggestion: (PlaceSuggestion) -> Unit,
+    onSelectRecent: (RecentDestination) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onToggleSort: () -> Unit,
+) {
+    val context = LocalContext.current
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val recognized = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+        if (!recognized.isNullOrBlank()) onQueryChange(recognized)
+    }
+    val startVoiceInput: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Cerca destinazione")
+        }
+        runCatching { voiceLauncher.launch(intent) }
+        Unit
+    }
+    Column(
+        modifier = Modifier
+            .then(if (isLandscape) Modifier.widthIn(max = 420.dp) else Modifier.fillMaxWidth())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .windowInsetsPadding(horizontalInsets)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        ActiveSearchBar(
+            query = searching.query,
+            isLoading = searching.isLoading,
+            onQueryChange = onQueryChange,
+            onBack = onBack,
+            onSearchAction = { searching.suggestions.firstOrNull()?.let(onSelectSuggestion) },
+            onVoiceInput = startVoiceInput,
+            focusRequester = focusRequester,
+            placeholder = if (searching.addStopMode) "Cerca tappa..." else "Cerca destinazione...",
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        SearchResultsDropdown(
+            searching = searching,
+            recents = recents,
+            onSelectSuggestion = onSelectSuggestion,
+            onSelectRecent = onSelectRecent,
+            onRemoveRecent = onRemoveRecent,
+            onToggleSort = onToggleSort,
+        )
+    }
+}
+
+@Composable
+private fun RoutePreviewOverlay(
+    preview: NavigationUiState.RoutePreview,
+    isLandscape: Boolean,
+    horizontalInsets: WindowInsets,
+    onStart: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onSelectRouteOption: (Int) -> Unit,
+    onAddStop: () -> Unit,
+    onRemoveStop: (Int) -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        MapBackButton(
+            onClick = onCancel,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(start = 12.dp, top = 12.dp),
+        )
+
+        RoutePreviewCard(
+            preview = preview,
+            onStart = onStart,
+            onRetry = onRetry,
+            onCancel = onCancel,
+            onSelectRouteOption = onSelectRouteOption,
+            onAddStop = onAddStop,
+            onRemoveStop = onRemoveStop,
+            modifier = Modifier
+                .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .widthIn(max = if (isLandscape) 340.dp else 520.dp),
+        )
+    }
+}
+
+@Composable
+private fun NavigatingOverlay(
+    state: DriveUiState,
+    navigating: NavigationUiState.Navigating,
+    mapController: MapController,
+    actions: DriveActions,
+    isLandscape: Boolean,
+    horizontalInsets: WindowInsets,
+) {
+    val context = LocalContext.current
+    val shareTrip: () -> Unit = {
+        val dest = navigating.destination
+        val lat = String.format(Locale.US, "%.5f", dest.location.lat)
+        val lon = String.format(Locale.US, "%.5f", dest.location.lon)
+        val text = "Sto andando verso ${dest.title}. " +
+            "Arrivo previsto alle ${formatArrivalClock(navigating.remainingDurationSeconds)} " +
+            "(${formatTravelTime(navigating.remainingDurationSeconds)}, " +
+            "${formatDistance(navigating.remainingDistanceMeters)}). " +
+            "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=17/$lat/$lon"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        runCatching { context.startActivity(Intent.createChooser(send, "Condividi viaggio")) }
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isLandscape) {
+            // LANDSCAPE DASHBOARD MODE:
+            // Left column (<= 340 dp): Turn banner top-left + ETA bar bottom-left.
+            TurnByTurnBanner(
+                navigating = navigating,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(start = 12.dp, top = 10.dp)
+                    .widthIn(max = 340.dp),
+            )
+            NavigationEtaBar(
+                remainingDistanceMeters = navigating.remainingDistanceMeters,
+                remainingDurationSeconds = navigating.remainingDurationSeconds,
+                onExit = actions.onExitNavigation,
+                onShare = shareTrip,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(start = 12.dp, bottom = 10.dp)
+                    .widthIn(max = 340.dp),
+            )
+
+            // Right column: TTS + Overview + Recenter top-right.
+            NavigationRightActions(
+                voiceMode = state.voiceMode,
+                isOverviewMode = navigating.isOverviewMode,
+                isFollowing = state.isFollowingCamera,
+                onCycleVoice = actions.onCycleVoiceMode,
+                onToggleOverview = actions.onToggleOverview,
+                onRecenter = actions.onRecenter,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(end = 12.dp, top = 10.dp),
+            )
+
+            // Bottom-right (clear of right action column): Speedometer + Compass N.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(end = 16.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Speedometer(speedKmh = state.vehicle?.speedKmh ?: 0f)
+                MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
+            }
+        } else {
+            // PORTRAIT MODE:
+            // Top: Turn banner (+ optional "Poi:" sub-banner) + Right action column underneath.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                TurnByTurnBanner(navigating = navigating)
+                Spacer(modifier = Modifier.height(12.dp))
+                NavigationRightActions(
+                    voiceMode = state.voiceMode,
+                    isOverviewMode = navigating.isOverviewMode,
+                    isFollowing = state.isFollowingCamera,
+                    onCycleVoice = actions.onCycleVoiceMode,
+                    onToggleOverview = actions.onToggleOverview,
+                    onRecenter = actions.onRecenter,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
+
+            // Bottom-left above ETA bar: Speedometer + upright Compass N.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(start = 16.dp, bottom = 90.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Speedometer(speedKmh = state.vehicle?.speedKmh ?: 0f)
+                MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
+            }
+
+            // Bottom: ETA Bar (68 dp height, 10 dp margins above nav bar).
+            NavigationEtaBar(
+                remainingDistanceMeters = navigating.remainingDistanceMeters,
+                remainingDurationSeconds = navigating.remainingDurationSeconds,
+                onExit = actions.onExitNavigation,
+                onShare = shareTrip,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .widthIn(max = 520.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArrivedOverlay(
+    arrived: NavigationUiState.Arrived,
+    speedKmh: Float,
+    mapController: MapController,
+    isLandscape: Boolean,
+    horizontalInsets: WindowInsets,
+    onResetNorth: () -> Unit,
+    onFinish: () -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .align(if (isLandscape) Alignment.BottomEnd else Alignment.BottomStart)
+                .navigationBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = if (isLandscape) 14.dp else 108.dp,
+                ),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Speedometer(speedKmh = speedKmh)
+            MapNorthBadge(controller = mapController, onClick = onResetNorth)
+        }
+
+        ArrivedCard(
+            arrived = arrived,
+            onFinish = onFinish,
+            modifier = Modifier
+                .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .windowInsetsPadding(horizontalInsets)
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .widthIn(max = if (isLandscape) 340.dp else 520.dp),
+        )
+    }
+}
+
+/** Reads camera bearing locally so per-frame updates only recompose the compass badge. */
+@Composable
+private fun MapNorthBadge(
+    controller: MapController,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val camera by controller.camera.collectAsStateWithLifecycle()
+    NorthBadge(
+        mapBearingDeg = camera.bearingDeg.toFloat(),
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
+private fun hasLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED

@@ -1,0 +1,14 @@
+{
+  "id": "vice_night",
+  "displayName": "Notte",
+  "styleAsset": "themes/vice_night/style.json",
+  "hud": {
+    "background": "#101622",
+    "surface": "#0B0C0E",
+    "primary": "#FFFFFF",
+    "secondary": "#FF4D9E",
+    "accent": "#FF4D9E",
+    "onSurface": "#FFFFFF",
+    "muted": "#9AA1AC"
+  }
+}

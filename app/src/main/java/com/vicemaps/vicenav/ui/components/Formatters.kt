@@ -1,0 +1,47 @@
+package com.vicemaps.vicenav.ui.components
+
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private val etaClockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+/** Compact distance string: "850 m", "1,4 km", "37 km". */
+fun formatDistance(meters: Double): String {
+    val safe = meters.coerceAtLeast(0.0)
+    return when {
+        safe < 1000.0 -> "${(safe / 10.0).roundToInt() * 10} m"
+        safe < 100_000.0 -> String.format(Locale.ITALIAN, "%.1f km", safe / 1000.0)
+        else -> "${(safe / 1000.0).roundToInt()} km"
+    }
+}
+
+/** Travel time estimate: "1 min", "14 min", "1 h 05 min". */
+fun formatTravelTime(seconds: Double): String {
+    val minutes = (seconds / 60.0).roundToInt().coerceAtLeast(1)
+    return if (minutes < 60) {
+        "$minutes min"
+    } else {
+        String.format(Locale.US, "%d h %02d min", minutes / 60, minutes % 60)
+    }
+}
+
+/** Estimated wall-clock arrival time ("17:42"). */
+fun formatArrivalClock(remainingSeconds: Double): String {
+    val arrival = LocalTime.now().plusSeconds(remainingSeconds.toLong().coerceAtLeast(60L))
+    return arrival.format(etaClockFormatter)
+}
+
+/** Session clock: "04:12" or "1:04:12". */
+fun formatElapsed(millis: Long): String {
+    val totalSeconds = (millis / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}

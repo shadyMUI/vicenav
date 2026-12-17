@@ -1,0 +1,14 @@
+{
+  "id": "vice_day",
+  "displayName": "Giorno",
+  "styleAsset": "themes/vice_day/style.json",
+  "hud": {
+    "background": "#969490",
+    "surface": "#0B0C0E",
+    "primary": "#FFFFFF",
+    "secondary": "#FF4D9E",
+    "accent": "#FF4D9E",
+    "onSurface": "#FFFFFF",
+    "muted": "#A7ABB2"
+  }
+}

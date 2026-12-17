@@ -1,0 +1,1265 @@
+package com.vicemaps.vicenav.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.ThemeMode
+import com.vicemaps.vicenav.config.VoiceGuidanceMode
+import com.vicemaps.vicenav.search.PlaceSuggestion
+import com.vicemaps.vicenav.search.QuickSearchCategory
+import com.vicemaps.vicenav.ui.drive.NavigationUiState
+import com.vicemaps.vicenav.ui.theme.ViceSans
+
+// region Explore: Search bar + Quick POI Chips + Settings Dropdown
+
+/**
+ * Compact Explore search bar (50 dp, SurfacePanel, 6 dp radius):
+ * lens icon on left, placeholder in center (tap enters Searching), vertical divider + settings
+ * button on right.
+ */
+@Composable
+fun ExploreSearchBar(
+    settingsOpen: Boolean,
+    onOpenSearch: () -> Unit,
+    onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(50.dp)
+                .clickable(role = Role.Button, onClick = onOpenSearch)
+                .padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Canvas(modifier = Modifier.size(18.dp)) { drawSearchGlyph(HudStyle.Muted) }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = "Cerca destinazione...",
+                color = HudStyle.Muted,
+                fontSize = 15.sp,
+                fontFamily = ViceSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(24.dp)
+                .background(HudStyle.SubtleBorder),
+        )
+        BarGlyphButton(
+            description = "Impostazioni",
+            onClick = onSettingsClick,
+            selected = settingsOpen,
+        ) { color -> drawTuneGlyph(color) }
+    }
+}
+
+/**
+ * Horizontal row of 5 quick POI chips underneath the Explore search bar.
+ */
+@Composable
+fun QuickCategoryRow(
+    onSelectCategory: (QuickSearchCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(QuickSearchCategory.entries) { category ->
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(HudStyle.ChipShape)
+                    .background(HudStyle.SurfaceSecondary)
+                    .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+                    .clickable(role = Role.Button) { onSelectCategory(category) }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Canvas(modifier = Modifier.size(14.dp)) { drawCategoryGlyph(category, HudStyle.Text) }
+                Text(
+                    text = category.label,
+                    color = HudStyle.Text,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact settings dropdown anchored beneath the right side of the Explore search bar:
+ * 1. Position source (GPS / SIM)
+ * 2. Map theme (AUTO / GIORNO / NOTTE)
+ * 3. Voice guidance (VOCE / BREVE / MUTO)
+ */
+@Composable
+fun QuickSettingsPanel(
+    isMockMode: Boolean,
+    onSelectGps: () -> Unit,
+    onSelectMock: () -> Unit,
+    themeMode: ThemeMode,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    voiceMode: VoiceGuidanceMode,
+    onSelectVoiceMode: (VoiceGuidanceMode) -> Unit,
+    poiIconsEnabled: Boolean,
+    onTogglePoiIcons: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        HudLabel(text = "Sorgente posizione", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        ModeSwitch(isMockMode = isMockMode, onSelectGps = onSelectGps, onSelectMock = onSelectMock)
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HudLabel(text = "Tema mappa", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        ThemeModeSwitch(mode = themeMode, onSelect = onSelectThemeMode)
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HudLabel(text = "Guida vocale", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        VoiceModeSwitch(mode = voiceMode, onSelect = onSelectVoiceMode)
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HudLabel(text = "Icone POI", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        HudTabs(
+            labels = listOf("On", "Off"),
+            selectedIndex = if (poiIconsEnabled) 0 else 1,
+            onSelect = { index -> onTogglePoiIcons(index == 0) },
+            descriptions = listOf("Mostra icone POI", "Nascondi icone POI"),
+        )
+    }
+}
+
+// endregion
+
+// region Searching: Active Input Bar + Photon Results / Recents Dropdown
+
+@Composable
+fun ActiveSearchBar(
+    query: String,
+    isLoading: Boolean,
+    onQueryChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onSearchAction: () -> Unit,
+    onVoiceInput: () -> Unit,
+    focusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Cerca destinazione...",
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BarGlyphButton(description = "Torna alla mappa", onClick = onBack) { color ->
+                drawBackArrowGlyph(color)
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(color = HudStyle.Text, fontSize = 15.sp, fontFamily = ViceSans),
+                cursorBrush = SolidColor(HudStyle.Pink),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
+                    .semantics { contentDescription = "Cerca destinazione" },
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                color = HudStyle.Muted,
+                                fontSize = 15.sp,
+                                fontFamily = ViceSans,
+                                maxLines = 1,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (query.isNotEmpty()) {
+                BarGlyphButton(description = "Cancella testo", onClick = { onQueryChange("") }) { color ->
+                    drawCloseGlyph(color)
+                }
+            }
+            BarGlyphButton(description = "Cerca con la voce", onClick = onVoiceInput) { color ->
+                drawMicGlyph(color)
+            }
+        }
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = HudStyle.Pink,
+                trackColor = Color.Transparent,
+            )
+        }
+    }
+}
+
+@Composable
+fun SearchResultsDropdown(
+    searching: NavigationUiState.Searching,
+    recents: List<RecentDestination>,
+    onSelectSuggestion: (PlaceSuggestion) -> Unit,
+    onSelectRecent: (RecentDestination) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onToggleSort: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val showRecents = searching.query.isBlank() && searching.activeCategory == null
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .heightIn(max = 380.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        when {
+            showRecents -> {
+                if (recents.isEmpty()) {
+                    StatusRow("Digita almeno 3 caratteri o tieni premuto sulla mappa")
+                } else {
+                    Text(
+                        text = "DESTINAZIONI RECENTI",
+                        color = HudStyle.Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 4.dp),
+                    )
+                    recents.forEachIndexed { index, recent ->
+                        RecentRow(
+                            recent = recent,
+                            onClick = { onSelectRecent(recent) },
+                            onRemove = { onRemoveRecent(recent.id) },
+                        )
+                        if (index < recents.lastIndex) RowDivider()
+                    }
+                }
+            }
+            searching.errorMessage != null -> StatusRow(searching.errorMessage)
+            searching.suggestions.isNotEmpty() -> {
+                if (searching.suggestions.size > 1) {
+                    SortFilterRow(
+                        sortByDistance = searching.sortByDistance,
+                        onToggle = onToggleSort,
+                    )
+                    RowDivider()
+                }
+                val shown = if (searching.sortByDistance) {
+                    searching.suggestions.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+                } else {
+                    searching.suggestions
+                }.take(6)
+                shown.forEachIndexed { index, suggestion ->
+                    SuggestionRow(
+                        suggestion = suggestion,
+                        onClick = { onSelectSuggestion(suggestion) },
+                    )
+                    if (index < shown.lastIndex) RowDivider()
+                }
+            }
+            searching.isLoading -> StatusRow("Ricerca in corso...")
+            searching.noResults -> StatusRow("Nessun risultato trovato")
+            else -> StatusRow("Continua a scrivere per cercare...")
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(
+    suggestion: PlaceSuggestion,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) { drawPinGlyph(HudStyle.Muted) }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = suggestion.title,
+                color = HudStyle.Text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ViceSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (suggestion.subtitle.isNotBlank()) {
+                Text(
+                    text = suggestion.subtitle,
+                    color = HudStyle.Muted,
+                    fontSize = 12.sp,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        suggestion.distanceMeters?.let { dist ->
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = formatDistance(dist),
+                color = HudStyle.Text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ViceSans,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentRow(
+    recent: RecentDestination,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) { drawClockGlyph(HudStyle.Muted) }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = recent.title,
+                color = HudStyle.Text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ViceSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (recent.subtitle.isNotBlank()) {
+                Text(
+                    text = recent.subtitle,
+                    color = HudStyle.Muted,
+                    fontSize = 12.sp,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clickable(role = Role.Button, onClick = onRemove)
+                .semantics { contentDescription = "Rimuovi dai recenti" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
+        }
+    }
+}
+
+@Composable
+private fun SortFilterRow(
+    sortByDistance: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        HudLabel(text = "Filtra", color = HudStyle.Muted, fontSize = 11.sp, letterSpacing = 0.8.sp)
+        Row(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(HudStyle.ChipShape)
+                .background(if (sortByDistance) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                .border(
+                    1.dp,
+                    if (sortByDistance) HudStyle.Pink else HudStyle.SubtleBorder,
+                    HudStyle.ChipShape,
+                )
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Più vicini",
+                color = if (sortByDistance) HudStyle.SelectedText else HudStyle.Text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ViceSans,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .height(1.dp)
+            .background(HudStyle.SubtleBorder),
+    )
+}
+
+@Composable
+private fun StatusRow(text: String) {
+    Text(
+        text = text,
+        color = HudStyle.Muted,
+        fontSize = 13.sp,
+        fontFamily = ViceSans,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+    )
+}
+
+// endregion
+
+// region RoutePreview: Back button + Bottom Sheet Card
+
+@Composable
+fun MapBackButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Indietro" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(20.dp)) { drawBackArrowGlyph(HudStyle.Text) }
+    }
+}
+
+/**
+ * Compact bottom sheet card for RoutePreview:
+ * - 2 dp pink accent line across top edge
+ * - Destination name + subtitle
+ * - Large ETA duration + total distance & arrival clock (or loading/error state)
+ * - Side-by-side "ANNULLA" (0.35) + primary pink "AVVIA" (0.65) buttons
+ */
+@Composable
+fun RoutePreviewCard(
+    preview: NavigationUiState.RoutePreview,
+    onStart: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onSelectRouteOption: (Int) -> Unit,
+    onAddStop: () -> Unit,
+    onRemoveStop: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HudPanel(
+        modifier = modifier.fillMaxWidth(),
+        topAccent = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = preview.destination.title,
+                        color = HudStyle.Text,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (preview.destination.subtitle.isNotBlank()) {
+                        Text(
+                            text = preview.destination.subtitle,
+                            color = HudStyle.Muted,
+                            fontSize = 12.sp,
+                            fontFamily = ViceSans,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(HudStyle.ChipShape)
+                        .background(HudStyle.SurfaceSecondary)
+                        .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+                        .clickable(enabled = !preview.isLoading, role = Role.Button, onClick = onAddStop)
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+ TAPPA",
+                        color = if (preview.isLoading) HudStyle.Muted else HudStyle.Text,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (preview.stops.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                preview.stops.forEachIndexed { index, stop ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${index + 1}",
+                            color = HudStyle.Pink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = ViceSans,
+                            modifier = Modifier.width(18.dp),
+                        )
+                        Text(
+                            text = stop.title,
+                            color = HudStyle.Text,
+                            fontSize = 13.sp,
+                            fontFamily = ViceSans,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(HudStyle.ChipShape)
+                                .clickable(enabled = !preview.isLoading, role = Role.Button) {
+                                    onRemoveStop(index)
+                                }
+                                .semantics { contentDescription = "Rimuovi tappa ${stop.title}" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            when {
+                preview.isLoading -> {
+                    Text(
+                        text = "Calcolo percorso...",
+                        color = HudStyle.Muted,
+                        fontSize = 14.sp,
+                        fontFamily = ViceSans,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = HudStyle.Pink,
+                        trackColor = HudStyle.SubtleBorder,
+                    )
+                }
+                preview.errorMessage != null -> {
+                    Text(
+                        text = preview.errorMessage,
+                        color = HudStyle.DangerRed,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = ViceSans,
+                    )
+                }
+                preview.route != null -> {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = formatTravelTime(preview.route.totalDurationSeconds),
+                            color = HudStyle.Text,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = ViceSans,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "${formatDistance(preview.route.totalDistanceMeters)}  •  Arrivo ${formatArrivalClock(preview.route.totalDurationSeconds)}",
+                            color = HudStyle.Muted,
+                            fontSize = 14.sp,
+                            fontFamily = ViceSans,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                }
+            }
+            if (!preview.isLoading && preview.routeOptions.size > 1) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    preview.routeOptions.forEachIndexed { index, option ->
+                        val selected = index == preview.selectedRouteIndex
+                        Row(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(HudStyle.ChipShape)
+                                .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                                .border(
+                                    1.dp,
+                                    if (selected) HudStyle.Pink else HudStyle.SubtleBorder,
+                                    HudStyle.ChipShape,
+                                )
+                                .clickable(role = Role.Button) { onSelectRouteOption(index) }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Via ${index + 1} · ${formatTravelTime(option.totalDurationSeconds)}",
+                                color = if (selected) HudStyle.SelectedText else HudStyle.Text,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = ViceSans,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.35f)
+                        .height(48.dp)
+                        .clip(HudStyle.PanelShape)
+                        .background(HudStyle.SurfaceSecondary)
+                        .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+                        .clickable(role = Role.Button, onClick = onCancel),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "ANNULLA",
+                        color = HudStyle.Text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                    )
+                }
+                if (preview.errorMessage != null) {
+                    Box(
+                        modifier = Modifier
+                            .weight(0.65f)
+                            .height(48.dp)
+                            .clip(HudStyle.PanelShape)
+                            .background(HudStyle.Pink)
+                            .clickable(role = Role.Button, onClick = onRetry),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "RIPROVA",
+                            color = HudInk,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = ViceSans,
+                        )
+                    }
+                } else {
+                    val canStart = preview.route != null && !preview.isLoading
+                    Row(
+                        modifier = Modifier
+                            .weight(0.65f)
+                            .height(48.dp)
+                            .clip(HudStyle.PanelShape)
+                            .background(if (canStart) HudStyle.Pink else HudStyle.SurfaceSecondary)
+                            .clickable(enabled = canStart, role = Role.Button, onClick = onStart),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Canvas(modifier = Modifier.size(16.dp)) {
+                            drawNavArrowGlyph(if (canStart) HudInk else HudStyle.Muted)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "AVVIA",
+                            color = if (canStart) HudInk else HudStyle.Muted,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = ViceSans,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// endregion
+
+// region Navigating: Right Action Column + Bottom ETA Bar + Arrived Card
+
+/**
+ * Right-side quick controls during active guidance (44 dp square dark buttons, 10 dp spacing):
+ * 1. Audio TTS mode (VOCE / BREVE / MUTO)
+ * 2. Route Overview toggle
+ * 3. Recenter button (shown ONLY when user panned away or overview is active, pink 1.5 dp border)
+ */
+@Composable
+fun NavigationRightActions(
+    voiceMode: VoiceGuidanceMode,
+    isOverviewMode: Boolean,
+    isFollowing: Boolean,
+    onCycleVoice: () -> Unit,
+    onToggleOverview: () -> Unit,
+    onRecenter: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        ActionSquareButton(
+            description = when (voiceMode) {
+                VoiceGuidanceMode.FULL_VOICE -> "Voce attiva, tocca per modalità breve"
+                VoiceGuidanceMode.ALERTS_ONLY -> "Solo avvisi brevi, tocca per silenziare"
+                VoiceGuidanceMode.MUTED -> "Audio muto, tocca per riattivare la voce"
+            },
+            onClick = onCycleVoice,
+        ) { color -> drawVoiceGlyph(voiceMode, color) }
+
+        ActionSquareButton(
+            description = if (isOverviewMode) "Torna alla vista 3D" else "Panoramica percorso",
+            onClick = onToggleOverview,
+            highlightBorder = isOverviewMode,
+        ) { color -> drawOverviewGlyph(color) }
+
+        if (!isFollowing || isOverviewMode) {
+            RecenterButton(
+                onClick = onRecenter,
+                description = "Ricentra la camera sul veicolo",
+                following = false,
+                highlightBorder = true,
+            )
+        }
+    }
+}
+
+/**
+ * Compact bottom ETA bar during active Turn-by-Turn navigation (68 dp height, 2 dp pink top line):
+ * - Left: remaining duration (22 sp ExtraBold) + remaining distance & arrival clock (13 sp)
+ * - Right: 44 dp square red exit button ("X")
+ */
+@Composable
+fun NavigationEtaBar(
+    remainingDistanceMeters: Double,
+    remainingDurationSeconds: Double,
+    onExit: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HudPanel(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(68.dp),
+        topAccent = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = formatTravelTime(remainingDurationSeconds),
+                    color = HudStyle.Text,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "${formatDistance(remainingDistanceMeters)}  •  ${formatArrivalClock(remainingDurationSeconds)}",
+                    color = HudStyle.Muted,
+                    fontSize = 13.sp,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(HudStyle.PanelShape)
+                    .background(HudStyle.SurfaceSecondary)
+                    .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+                    .clickable(role = Role.Button, onClick = onShare)
+                    .semantics { contentDescription = "Condividi arrivo previsto" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(20.dp)) { drawShareGlyph(HudStyle.Text) }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(HudStyle.PanelShape)
+                    .background(HudStyle.DangerFill)
+                    .border(1.dp, HudStyle.DangerRed.copy(alpha = 0.6f), HudStyle.PanelShape)
+                    .clickable(role = Role.Button, onClick = onExit)
+                    .semantics { contentDescription = "Termina navigazione" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(18.dp)) { drawCloseGlyph(Color(0xFFFF6B6B)) }
+            }
+        }
+    }
+}
+
+/**
+ * Compact arrival card shown when within 25 m of destination.
+ */
+@Composable
+fun ArrivedCard(
+    arrived: NavigationUiState.Arrived,
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HudPanel(
+        modifier = modifier.fillMaxWidth(),
+        topAccent = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SEI ARRIVATO",
+                    color = HudStyle.Pink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = ViceSans,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = arrived.destination.title,
+                    color = HudStyle.Text,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (arrived.destination.subtitle.isNotBlank()) {
+                    Text(
+                        text = arrived.destination.subtitle,
+                        color = HudStyle.Muted,
+                        fontSize = 12.sp,
+                        fontFamily = ViceSans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(HudStyle.PanelShape)
+                    .background(HudStyle.Pink)
+                    .clickable(role = Role.Button, onClick = onFinish)
+                    .padding(horizontal = 22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "FINE",
+                    color = HudInk,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = ViceSans,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionSquareButton(
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    highlightBorder: Boolean = false,
+    glyph: DrawScope.(Color) -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(
+                width = if (highlightBorder) 1.5.dp else 1.dp,
+                color = if (highlightBorder) HudStyle.Pink else HudStyle.SubtleBorder,
+                shape = HudStyle.PanelShape,
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(22.dp)) { glyph(HudStyle.Text) }
+    }
+}
+
+@Composable
+private fun BarGlyphButton(
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    glyph: DrawScope.(Color) -> Unit,
+) {
+    val tint = if (selected) HudStyle.SelectedText else HudStyle.Text
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .padding(4.dp)
+            .clip(HudStyle.ChipShape)
+            .background(if (selected) HudStyle.SelectedFill else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(18.dp)) { glyph(tint) }
+    }
+}
+
+// endregion
+
+// region Crisp Vector Glyphs
+
+internal fun DrawScope.drawSearchGlyph(color: Color) {
+    val stroke = size.minDimension * 0.11f
+    val radius = size.minDimension * 0.31f
+    val lensCenter = Offset(size.width * 0.42f, size.height * 0.42f)
+    drawCircle(color = color, radius = radius, center = lensCenter, style = Stroke(width = stroke))
+    drawLine(
+        color = color,
+        start = lensCenter + Offset(radius * 0.72f, radius * 0.72f),
+        end = Offset(size.width * 0.90f, size.height * 0.90f),
+        strokeWidth = stroke,
+        cap = StrokeCap.Round,
+    )
+}
+
+internal fun DrawScope.drawCloseGlyph(color: Color) {
+    val stroke = size.minDimension * 0.12f
+    val inset = size.minDimension * 0.20f
+    drawLine(color, Offset(inset, inset), Offset(size.width - inset, size.height - inset), stroke, StrokeCap.Round)
+    drawLine(color, Offset(size.width - inset, inset), Offset(inset, size.height - inset), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawBackArrowGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = size.minDimension * 0.11f
+    drawLine(color, Offset(w * 0.82f, h * 0.5f), Offset(w * 0.20f, h * 0.5f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.46f, h * 0.22f), Offset(w * 0.18f, h * 0.5f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.46f, h * 0.78f), Offset(w * 0.18f, h * 0.5f), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawTuneGlyph(color: Color) {
+    val stroke = size.minDimension * 0.09f
+    val knob = size.minDimension * 0.12f
+    listOf(0.22f to 0.68f, 0.5f to 0.30f, 0.78f to 0.58f).forEach { (y, x) ->
+        val rowY = size.height * y
+        drawLine(color, Offset(0f, rowY), Offset(size.width, rowY), stroke, StrokeCap.Round)
+        drawCircle(color = color, radius = knob, center = Offset(size.width * x, rowY))
+    }
+}
+
+internal fun DrawScope.drawNavArrowGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val arrow = Path().apply {
+        moveTo(w * 0.5f, h * 0.08f)
+        lineTo(w * 0.88f, h * 0.88f)
+        lineTo(w * 0.5f, h * 0.70f)
+        lineTo(w * 0.12f, h * 0.88f)
+        close()
+    }
+    drawPath(arrow, color)
+}
+
+internal fun DrawScope.drawPinGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.11f
+    drawCircle(color, radius = w * 0.28f, center = Offset(w * 0.5f, h * 0.38f), style = Stroke(width = stroke))
+    drawLine(color, Offset(w * 0.5f, h * 0.66f), Offset(w * 0.5f, h * 0.90f), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawClockGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.10f
+    drawCircle(color, radius = w * 0.40f, center = center, style = Stroke(width = stroke))
+    drawLine(color, center, Offset(w * 0.5f, h * 0.26f), stroke, StrokeCap.Round)
+    drawLine(color, center, Offset(w * 0.70f, h * 0.56f), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawVoiceGlyph(mode: VoiceGuidanceMode, color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.09f
+    val speaker = Path().apply {
+        moveTo(w * 0.14f, h * 0.38f)
+        lineTo(w * 0.32f, h * 0.38f)
+        lineTo(w * 0.54f, h * 0.20f)
+        lineTo(w * 0.54f, h * 0.80f)
+        lineTo(w * 0.32f, h * 0.62f)
+        lineTo(w * 0.14f, h * 0.62f)
+        close()
+    }
+    drawPath(speaker, if (mode == VoiceGuidanceMode.MUTED) color.copy(alpha = 0.5f) else color)
+
+    when (mode) {
+        VoiceGuidanceMode.FULL_VOICE -> {
+            drawLine(color, Offset(w * 0.68f, h * 0.36f), Offset(w * 0.76f, h * 0.50f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.76f, h * 0.50f), Offset(w * 0.68f, h * 0.64f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.80f, h * 0.26f), Offset(w * 0.90f, h * 0.50f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.90f, h * 0.50f), Offset(w * 0.80f, h * 0.74f), stroke, StrokeCap.Round)
+        }
+        VoiceGuidanceMode.ALERTS_ONLY -> {
+            drawCircle(HudStyle.Pink, radius = w * 0.11f, center = Offset(w * 0.78f, h * 0.50f))
+        }
+        VoiceGuidanceMode.MUTED -> {
+            drawLine(HudStyle.DangerRed, Offset(w * 0.64f, h * 0.34f), Offset(w * 0.90f, h * 0.66f), stroke, StrokeCap.Round)
+            drawLine(HudStyle.DangerRed, Offset(w * 0.90f, h * 0.34f), Offset(w * 0.64f, h * 0.66f), stroke, StrokeCap.Round)
+        }
+    }
+}
+
+internal fun DrawScope.drawOverviewGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.09f
+    // Two route waypoints connected by an S-curve
+    drawCircle(color, radius = w * 0.11f, center = Offset(w * 0.24f, h * 0.76f))
+    drawCircle(HudStyle.Pink, radius = w * 0.11f, center = Offset(w * 0.76f, h * 0.24f))
+    val routePath = Path().apply {
+        moveTo(w * 0.24f, h * 0.76f)
+        lineTo(w * 0.24f, h * 0.44f)
+        lineTo(w * 0.76f, h * 0.56f)
+        lineTo(w * 0.76f, h * 0.24f)
+    }
+    drawPath(routePath, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+internal fun DrawScope.drawMicGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.10f
+    drawRoundRect(
+        color = color,
+        topLeft = Offset(w * 0.36f, h * 0.08f),
+        size = Size(w * 0.28f, h * 0.48f),
+        cornerRadius = CornerRadius(w * 0.14f),
+        style = Stroke(width = stroke),
+    )
+    drawArc(
+        color = color,
+        startAngle = 0f,
+        sweepAngle = 180f,
+        useCenter = false,
+        topLeft = Offset(w * 0.22f, h * 0.18f),
+        size = Size(w * 0.56f, h * 0.54f),
+        style = Stroke(width = stroke, cap = StrokeCap.Round),
+    )
+    drawLine(color, Offset(w * 0.5f, h * 0.74f), Offset(w * 0.5f, h * 0.90f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.32f, h * 0.90f), Offset(w * 0.68f, h * 0.90f), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawShareGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.10f
+    drawLine(color, Offset(w * 0.5f, h * 0.66f), Offset(w * 0.5f, h * 0.14f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.28f, h * 0.36f), Offset(w * 0.5f, h * 0.14f), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.72f, h * 0.36f), Offset(w * 0.5f, h * 0.14f), stroke, StrokeCap.Round)
+    val tray = Path().apply {
+        moveTo(w * 0.16f, h * 0.54f)
+        lineTo(w * 0.16f, h * 0.86f)
+        lineTo(w * 0.84f, h * 0.86f)
+        lineTo(w * 0.84f, h * 0.54f)
+    }
+    drawPath(tray, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+internal fun DrawScope.drawCategoryGlyph(category: QuickSearchCategory, color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.11f
+    when (category) {
+        QuickSearchCategory.FUEL -> {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.18f, h * 0.16f),
+                size = Size(w * 0.46f, h * 0.68f),
+                cornerRadius = CornerRadius(w * 0.08f),
+                style = Stroke(width = stroke),
+            )
+            drawLine(color, Offset(w * 0.64f, h * 0.34f), Offset(w * 0.84f, h * 0.48f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.84f, h * 0.48f), Offset(w * 0.84f, h * 0.76f), stroke, StrokeCap.Round)
+        }
+        QuickSearchCategory.PARKING -> {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.14f, h * 0.14f),
+                size = Size(w * 0.72f, h * 0.72f),
+                cornerRadius = CornerRadius(w * 0.12f),
+                style = Stroke(width = stroke),
+            )
+            drawLine(color, Offset(w * 0.40f, h * 0.72f), Offset(w * 0.40f, h * 0.28f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.40f, h * 0.28f), Offset(w * 0.62f, h * 0.28f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.62f, h * 0.28f), Offset(w * 0.62f, h * 0.50f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.62f, h * 0.50f), Offset(w * 0.40f, h * 0.50f), stroke, StrokeCap.Round)
+        }
+        QuickSearchCategory.FOOD -> {
+            drawLine(color, Offset(w * 0.32f, h * 0.16f), Offset(w * 0.32f, h * 0.84f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.22f, h * 0.16f), Offset(w * 0.22f, h * 0.42f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.42f, h * 0.16f), Offset(w * 0.42f, h * 0.42f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.70f, h * 0.16f), Offset(w * 0.70f, h * 0.84f), stroke, StrokeCap.Round)
+        }
+        QuickSearchCategory.CAFE -> {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.18f, h * 0.34f),
+                size = Size(w * 0.50f, h * 0.44f),
+                cornerRadius = CornerRadius(w * 0.10f),
+                style = Stroke(width = stroke),
+            )
+            drawCircle(color, radius = w * 0.12f, center = Offset(w * 0.76f, h * 0.54f), style = Stroke(width = stroke))
+        }
+        QuickSearchCategory.REPAIR -> {
+            drawLine(color, Offset(w * 0.24f, h * 0.76f), Offset(w * 0.72f, h * 0.28f), stroke * 1.2f, StrokeCap.Round)
+            drawCircle(color, radius = w * 0.16f, center = Offset(w * 0.74f, h * 0.26f), style = Stroke(width = stroke))
+        }
+    }
+}
+
+// endregion

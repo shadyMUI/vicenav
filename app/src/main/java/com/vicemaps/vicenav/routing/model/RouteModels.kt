@@ -1,0 +1,47 @@
+package com.vicemaps.vicenav.routing.model
+
+import com.vicemaps.vicenav.core.model.GeoPoint
+
+/**
+ * Single lane indicator parsed from an OSRM intersection.
+ *
+ * @property indications arrow directions allowed in this lane (e.g. "left", "straight", "slight right")
+ * @property valid true when this lane is recommended for the upcoming maneuver
+ */
+data class LaneInfo(
+    val indications: List<String>,
+    val valid: Boolean,
+)
+
+/**
+ * Single turn-by-turn maneuver step parsed from OSRM `legs[].steps[]`.
+ */
+data class RouteStep(
+    val index: Int,
+    val distanceMeters: Double,
+    val durationSeconds: Double,
+    val roadName: String,
+    val roadRef: String,
+    val maneuverType: String,
+    val maneuverModifier: String?,
+    val maneuverLocation: GeoPoint,
+    val roundaboutExit: Int?,
+    val lanes: List<LaneInfo>,
+    val geometryStartIndex: Int,
+) {
+    /** Display road label: street name, falling back to route reference (e.g. "SR 907"). */
+    val displayRoad: String
+        get() = roadName.ifBlank { roadRef }.trim()
+}
+
+/**
+ * Complete driving route returned by a [com.vicemaps.vicenav.routing.RouteProvider].
+ */
+data class RouteResult(
+    val coordinates: List<GeoPoint>,
+    val totalDistanceMeters: Double,
+    val totalDurationSeconds: Double,
+    val steps: List<RouteStep> = emptyList(),
+    val destinationName: String = "",
+    val destinationLocation: GeoPoint = coordinates.last(),
+)
