@@ -43,6 +43,7 @@ class OsmDetailsRepository(
                 phone = tags.value("phone", "contact:phone"),
                 website = normalizeWebsite(tags.value("website", "contact:website", "url")),
                 openingHours = tags.value("opening_hours"),
+                address = buildAddress(tags),
             ).takeUnless { it.isEmpty }
         }
     }
@@ -78,6 +79,19 @@ class OsmDetailsRepository(
 
     private fun Map<String, String>.value(vararg keys: String): String? =
         keys.firstNotNullOfOrNull { key -> this[key]?.trim()?.takeIf { it.isNotEmpty() } }
+
+    private fun buildAddress(tags: Map<String, String>): String? {
+        val street = listOfNotNull(
+            tags.value("addr:street"),
+            tags.value("addr:housenumber"),
+        ).joinToString(" ").trim().takeIf { it.isNotEmpty() }
+            ?: tags.value("addr:full", "addr:place")
+        val city = listOfNotNull(
+            tags.value("addr:postcode"),
+            tags.value("addr:city"),
+        ).joinToString(" ").trim().takeIf { it.isNotEmpty() }
+        return listOfNotNull(street, city).joinToString(", ").takeIf { it.isNotEmpty() }
+    }
 
     private fun normalizeWebsite(raw: String?): String? {
         val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null

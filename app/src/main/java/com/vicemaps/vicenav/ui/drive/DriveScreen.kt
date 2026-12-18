@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +48,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -515,7 +517,13 @@ private fun ExploreOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         val selectedPoi = state.selectedPoi
         val liftForPoiCard = selectedPoi != null && !isLandscape
-        val poiCardLift = if (state.poiDetails != null) 248.dp else 156.dp
+        var poiCardHeightPx by remember { mutableIntStateOf(0) }
+        val density = LocalDensity.current
+        val poiCardLift = if (selectedPoi != null) {
+            with(density) { poiCardHeightPx.toDp() } + 22.dp
+        } else {
+            0.dp
+        }
 
         // Top search bar + quick POI chips + optional settings panel.
         Column(
@@ -605,7 +613,9 @@ private fun ExploreOverlay(
                     .navigationBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
                     .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .widthIn(max = if (isLandscape) 420.dp else 520.dp),
+                    .widthIn(max = if (isLandscape) 420.dp else 520.dp)
+                    .onSizeChanged { poiCardHeightPx = it.height },
+                maxHeight = if (isLandscape) 220.dp else 450.dp,
             )
         }
     }

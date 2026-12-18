@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViceNav · Screenshot</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0e14; color: #e8ecf2; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { max-width: 1120px; margin: 0 auto; padding: 40px 20px 8px; }
+  h1 { margin: 0; font-size: clamp(28px, 5vw, 44px); font-weight: 800; letter-spacing: -0.02em; text-transform: uppercase; }
+  h1 span { color: #ff4d9e; }
+  header p { margin: 10px 0 0; color: #9aa4b2; font-size: 15px; }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 18px; }
+  figure { margin: 0; background: #121722; border: 1px solid #222a37; display: flex; flex-direction: column; }
+  figure button { all: unset; cursor: zoom-in; display: block; line-height: 0; }
+  figure img { width: 100%; height: auto; display: block; transition: opacity 0.15s ease; }
+  figure button:hover img, figure button:focus-visible img { opacity: 0.86; }
+  figcaption { padding: 14px 14px 16px; }
+  .num { color: #ff4d9e; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; }
+  .title { margin: 4px 0 4px; font-size: 15px; font-weight: 700; }
+  .desc { margin: 0; font-size: 13px; line-height: 1.45; color: #9aa4b2; }
+  footer { max-width: 1120px; margin: 0 auto; padding: 0 20px 40px; color: #5f6b7a; font-size: 12px; }
+  .lightbox { position: fixed; inset: 0; background: rgba(5, 7, 11, 0.94); display: none; align-items: center; justify-content: center; flex-direction: column; padding: 20px; z-index: 10; }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: min(92vw, 520px); max-height: 84vh; width: auto; height: auto; border: 1px solid #222a37; }
+  .lightbox p { margin: 14px 0 0; color: #c8d0dc; font-size: 14px; text-align: center; }
+  .lightbox .close { position: absolute; top: 16px; right: 16px; background: #121722; color: #e8ecf2; border: 1px solid #2c3646; font-size: 14px; padding: 8px 12px; cursor: pointer; }
+  .lightbox .close:hover { border-color: #ff4d9e; color: #ff4d9e; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vice<span>Nav</span></h1>
+  <p>Screen dell'app: mappa, ricerca, navigazione, offline, scheda POI con foto, informazioni e recensioni.</p>
+</header>
+<main>
+  <div class="grid" id="grid"></div>
+</main>
+<footer>ViceNav · screenshot aggiornati al 18 dicembre 2026</footer>
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Anteprima screenshot">
+  <button class="close" type="button" id="closeBtn">Chiudi ✕</button>
+  <img id="lightboxImg" alt="">
+  <p id="lightboxCap"></p>
+</div>
+<script>
+  const shots = [
+    ["01_mappa.png", "Mappa", "Mappa scura con POI, ricerca e velocità."],
+    ["02_ricerca.png", "Ricerca", "Ricerca destinazione e risultati."],
+    ["03_percorso.png", "Percorso", "Anteprima del percorso con mezzi e filtri."],
+    ["04_navigazione.png", "Navigazione", "Navigazione turn-by-turn con indicazioni."],
+    ["05_offline.png", "Offline", "Mappa e POI senza connessione."],
+    ["06_impostazioni.png", "Impostazioni", "Preferenze dell'app."],
+    ["07_widget.png", "Widget", "Widget nella home."],
+    ["08_notifica.png", "Notifica", "Notifica di navigazione in corso."],
+    ["09_poi_foto_wikipedia.png", "POI: foto e Wikipedia", "Teatro dell'Opera a Roma con foto, estratto Wikipedia e indirizzo."],
+    ["10_poi_info.png", "POI: informazioni", "Panificio Bonci a Roma con voto, indirizzo, orari, telefono e sito."],
+    ["11_poi_recensioni.png", "POI: recensioni", "Recensione completa con stelle, autore, data e fonte."]
+  ];
+  const grid = document.getElementById("grid");
+  const box = document.getElementById("lightbox");
+  const big = document.getElementById("lightboxImg");
+  const cap = document.getElementById("lightboxCap");
+  shots.forEach(([file, title, desc], i) => {
+    const fig = document.createElement("figure");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("aria-label", "Ingrandisci: " + title);
+    const img = document.createElement("img");
+    img.src = "screens/" + file;
+    img.alt = title + " — ViceNav";
+    img.loading = i < 3 ? "eager" : "lazy";
+    btn.appendChild(img);
+    btn.addEventListener("click", () => {
+      big.src = "screens/" + file;
+      big.alt = title + " — ViceNav";
+      cap.textContent = title + " · " + desc;
+      box.classList.add("open");
+    });
+    const fc = document.createElement("figcaption");
+    const num = document.createElement("div");
+    num.className = "num";
+    num.textContent = String(i + 1).padStart(2, "0");
+    const t = document.createElement("div");
+    t.className = "title";
+    t.textContent = title;
+    const d = document.createElement("p");
+    d.className = "desc";
+    d.textContent = desc;
+    fc.append(num, t, d);
+    fig.append(btn, fc);
+    grid.appendChild(fig);
+  });
+  function close() { box.classList.remove("open"); }
+  document.getElementById("closeBtn").addEventListener("click", close);
+  box.addEventListener("click", (e) => { if (e.target === box) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+</script>
+</body>
+</html>

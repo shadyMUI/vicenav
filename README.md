@@ -17,7 +17,7 @@ L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 - Nomi di citta', quartieri e vie con gerarchia e comparsa progressiva in base allo zoom.
 - Bussola con lancetta rosa (nord) / bianca che ruota in tempo reale e pallino posizione orientato come il telefono da fermo.
 - Navigazione bloccata sul veicolo: pallino sempre rivolto in avanti e mappa che segue; puoi spostarti liberamente e riagganciare con il pulsante della posizione.
-- 26 categorie di icone POI (rosa, pittogramma bianco) e scheda dettagli con telefono, sito e orari da OpenStreetMap.
+- 26 categorie di icone POI (rosa, pittogramma bianco) e scheda dettagli con foto (Wikimedia Commons per nome e nei dintorni, oppure foto di strada Panoramax per negozi e attività), informazioni (Wikipedia e OpenStreetMap: indirizzo, orari, telefono, sito) e recensioni open data (Mangrove).
 - Ricerca Photon con chip rapide (carburante, parcheggio, cibo, bar, riparazioni), ricerca vocale e destinazioni recenti.
 - Navigazione turn-by-turn: banner manovra, corsie, indicazioni vocali TTS in italiano, soglie 500/200/50 m, reroute automatico.
 - Quattro modi di viaggio: auto, mezzi pubblici (bus, metro, treni), a piedi e bici.
@@ -28,7 +28,7 @@ L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
 - Schermo sempre acceso solo durante la navigazione.
 - Condivisione dell'ETA tramite link OpenStreetMap.
 - GPS reale o guida simulata, impostazioni per tema, voce e icone POI.
-- 61 unit test.
+- 72 unit test.
 
 ## Compilare
 
@@ -51,6 +51,9 @@ L'app non richiede chiavi API. Usa servizi pubblici e gratuiti:
 - Routing piedi e bici: FOSSGIS (`routing.openstreetmap.de`)
 - Mezzi pubblici: Transitous (`api.transitous.org`) per tutta l'Italia
 - Dettagli POI: OSM API (`api.openstreetmap.org`)
+- Foto POI: Wikimedia Commons (`commons.wikimedia.org`) e Panoramax (`api.panoramax.xyz`)
+- Info POI: Wikipedia in italiano (`it.wikipedia.org`)
+- Recensioni POI: Mangrove (`api.mangrove.reviews`), open data senza chiave
 - Tile offline: le tile passano da un proxy locale (`127.0.0.1`) che serve prima la cache su disco
 
 Sono servizi demo senza garanzia di disponibilita'.
@@ -70,3 +73,4 @@ Sono servizi demo senza garanzia di disponibilita'.
 - I filtri pedaggi/autostrade valgono solo per l'auto e per tratte fino a 1500 km (limite del server Valhalla pubblico).
 - Niente traffico in tempo reale o limite di velocita' strada.
 - I mezzi pubblici usano Transitous, senza tappe intermedie: treni e autobus a lunga percorrenza funzionano in tutta Italia, i mezzi urbani solo dove Transitous ha feed locali (copertura variabile tra citta').
+- Foto, info Wikipedia e recensioni dipendono dai dati aperti disponibili vicino al POI: molte attivita' non hanno foto o recensioni.

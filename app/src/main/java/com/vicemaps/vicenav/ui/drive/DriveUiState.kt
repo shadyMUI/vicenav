@@ -39,7 +39,7 @@ data class DriveUiState(
     val selectedPoi: PoiSelection? = null,
     /** Incremented each time a POI is tapped so the camera glides onto it. */
     val poiFocusSeq: Int = 0,
-    /** Optional phone / website / opening hours read from OSM for the selected POI. */
+    /** Photos, info and reviews for the selected POI (null while loading). */
     val poiDetails: PoiDetails? = null,
     /** Travel profile used for new routes (persisted, default car). */
     val travelMode: TravelMode = TravelMode.CAR,

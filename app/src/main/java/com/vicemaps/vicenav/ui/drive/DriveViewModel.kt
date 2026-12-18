@@ -40,6 +40,7 @@ import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.search.GeocodingRepository
 import com.vicemaps.vicenav.search.OsmDetailsRepository
 import com.vicemaps.vicenav.search.PlaceSuggestion
+import com.vicemaps.vicenav.search.PoiEnrichmentRepository
 import com.vicemaps.vicenav.search.PoiDetails
 import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.themes.LoadedTheme
@@ -49,6 +50,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +80,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val themeRepository = ThemeRepository(application)
     private val geocoder = GeocodingRepository()
     private val osmDetails = OsmDetailsRepository()
+    private val poiEnrichment = PoiEnrichmentRepository()
     private val routeProvider: RouteProvider = OsrmRouteProvider()
     private val transitProvider: RouteProvider = TransitRouteProvider()
     private val valhallaProvider = ValhallaRouteProvider()
@@ -331,7 +335,24 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         poiDetailsJob = viewModelScope.launch {
-            val details: PoiDetails? = runCatching { osmDetails.detailsFor(poi.location, poi.name) }.getOrNull()
+            val details: PoiDetails = runCatching {
+                coroutineScope {
+                    val osmDeferred = async {
+                        runCatching { osmDetails.detailsFor(poi.location, poi.name) }.getOrNull()
+                    }
+                    val enrichmentDeferred = async {
+                        runCatching { poiEnrichment.enrich(poi.location, poi.name) }.getOrNull()
+                    }
+                    val base = osmDeferred.await()
+                    val enriched = enrichmentDeferred.await()
+                    when {
+                        base == null && enriched == null -> PoiDetails()
+                        base == null -> enriched!!
+                        enriched == null -> base
+                        else -> base.merge(enriched)
+                    }
+                }
+            }.getOrNull() ?: PoiDetails()
             _uiState.update { current ->
                 if (current.selectedPoi == poi) current.copy(poiDetails = details) else current
             }
