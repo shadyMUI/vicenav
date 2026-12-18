@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,6 +51,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +92,7 @@ import com.vicemaps.vicenav.ui.components.TurnByTurnBanner
 import com.vicemaps.vicenav.ui.components.formatArrivalClock
 import com.vicemaps.vicenav.ui.components.formatDistance
 import com.vicemaps.vicenav.ui.components.formatTravelTime
+import com.vicemaps.vicenav.ui.offline.OfflineMapsScreen
 import com.vicemaps.vicenav.ui.theme.LocalVicePalette
 import com.vicemaps.vicenav.ui.theme.ViceNavTheme
 import java.util.Locale
@@ -102,6 +105,22 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val hostView = LocalView.current
+
+    // Keep the screen on ONLY while turn-by-turn navigation is active.
+    val keepScreenOn = state.navigation is NavigationUiState.Navigating
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+    LaunchedEffect(keepScreenOn) {
+        hostView.keepScreenOn = keepScreenOn
+        if (keepScreenOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var pendingGpsSwitch by remember { mutableStateOf(false) }
@@ -192,6 +211,13 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onAddStop = viewModel::openWaypointSearch,
                 onRemoveStop = viewModel::removeStop,
                 onSelectTravelMode = viewModel::setTravelMode,
+                onToggleAvoidTolls = viewModel::toggleAvoidTolls,
+                onToggleAvoidMotorways = viewModel::toggleAvoidMotorways,
+                onOpenOfflineMaps = viewModel::openOfflineMaps,
+                onCloseOfflineMaps = viewModel::closeOfflineMaps,
+                onOfflineRadiusChange = viewModel::setOfflineRadius,
+                onDownloadOfflineArea = viewModel::downloadOfflineArea,
+                onDeleteOfflineRegion = viewModel::deleteOfflineRegion,
                 onToggleSortByDistance = viewModel::toggleSortByDistance,
             ),
         )
@@ -228,6 +254,13 @@ class DriveActions(
     val onAddStop: () -> Unit,
     val onRemoveStop: (Int) -> Unit,
     val onSelectTravelMode: (TravelMode) -> Unit,
+    val onToggleAvoidTolls: () -> Unit,
+    val onToggleAvoidMotorways: () -> Unit,
+    val onOpenOfflineMaps: () -> Unit,
+    val onCloseOfflineMaps: () -> Unit,
+    val onOfflineRadiusChange: (Float) -> Unit,
+    val onDownloadOfflineArea: (GeoPoint) -> Unit,
+    val onDeleteOfflineRegion: (String) -> Unit,
     val onToggleSortByDistance: () -> Unit,
 )
 
@@ -262,13 +295,15 @@ fun DriveScreen(
     }
 
     BackHandler(
-        enabled = settingsOpen ||
+        enabled = state.offline != null ||
+            settingsOpen ||
             nav is NavigationUiState.Searching ||
             nav is NavigationUiState.RoutePreview ||
             nav is NavigationUiState.Arrived ||
             (nav is NavigationUiState.Explore && state.selectedPoi != null),
     ) {
         when {
+            state.offline != null -> actions.onCloseOfflineMaps()
             settingsOpen -> settingsOpen = false
             nav is NavigationUiState.Searching -> {
                 focusManager.clearFocus()
@@ -306,6 +341,20 @@ fun DriveScreen(
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
 
     Box(modifier = modifier.fillMaxSize().background(palette.background)) {
+        val offlineState = state.offline
+        if (offlineState != null) {
+            OfflineMapsScreen(
+                theme = state.theme,
+                offline = offlineState,
+                initialCenter = state.vehicle?.let { GeoPoint(it.lat, it.lon) }
+                    ?: mapController.camera.value.let { GeoPoint(it.lat, it.lon) },
+                onClose = actions.onCloseOfflineMaps,
+                onRadiusChange = actions.onOfflineRadiusChange,
+                onDownload = actions.onDownloadOfflineArea,
+                onDeleteRegion = actions.onDeleteOfflineRegion,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
         MapPanel(
             theme = state.theme,
             controller = mapController,
@@ -416,6 +465,10 @@ fun DriveScreen(
                     onAddStop = actions.onAddStop,
                     onRemoveStop = actions.onRemoveStop,
                     onSelectTravelMode = actions.onSelectTravelMode,
+                    avoidTolls = state.avoidTolls,
+                    avoidMotorways = state.avoidMotorways,
+                    onToggleAvoidTolls = actions.onToggleAvoidTolls,
+                    onToggleAvoidMotorways = actions.onToggleAvoidMotorways,
                 )
                 is NavigationUiState.Navigating -> NavigatingOverlay(
                     state = state,
@@ -444,6 +497,7 @@ fun DriveScreen(
             ) {
                 HudLabel(text = "ViceNav", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp)
             }
+        }
         }
     }
 }
@@ -489,6 +543,7 @@ private fun ExploreOverlay(
                     onSelectVoiceMode = actions.onSelectVoiceMode,
                     poiIconsEnabled = state.poiIconsEnabled,
                     onTogglePoiIcons = actions.onTogglePoiIcons,
+                    onOpenOfflineMaps = actions.onOpenOfflineMaps,
                     modifier = Modifier
                         .align(Alignment.End)
                         .padding(top = 6.dp, end = 12.dp),
@@ -631,6 +686,10 @@ private fun RoutePreviewOverlay(
     onAddStop: () -> Unit,
     onRemoveStop: (Int) -> Unit,
     onSelectTravelMode: (TravelMode) -> Unit,
+    avoidTolls: Boolean,
+    avoidMotorways: Boolean,
+    onToggleAvoidTolls: () -> Unit,
+    onToggleAvoidMotorways: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         MapBackButton(
@@ -651,6 +710,10 @@ private fun RoutePreviewOverlay(
             onAddStop = onAddStop,
             onRemoveStop = onRemoveStop,
             onSelectTravelMode = onSelectTravelMode,
+            avoidTolls = avoidTolls,
+            avoidMotorways = avoidMotorways,
+            onToggleAvoidTolls = onToggleAvoidTolls,
+            onToggleAvoidMotorways = onToggleAvoidMotorways,
             modifier = Modifier
                 .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -712,14 +775,12 @@ private fun NavigatingOverlay(
                     .widthIn(max = 340.dp),
             )
 
-            // Right column: TTS + Overview + Recenter top-right.
+            // Right column: TTS + Overview top-right.
             NavigationRightActions(
                 voiceMode = state.voiceMode,
                 isOverviewMode = navigating.isOverviewMode,
-                isFollowing = state.isFollowingCamera,
                 onCycleVoice = actions.onCycleVoiceMode,
                 onToggleOverview = actions.onToggleOverview,
-                onRecenter = actions.onRecenter,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
@@ -727,7 +788,7 @@ private fun NavigatingOverlay(
                     .padding(end = 12.dp, top = 10.dp),
             )
 
-            // Bottom-right (clear of right action column): Speedometer + Compass N.
+            // Bottom-right (clear of right action column): Speedometer + Compass N + Recenter.
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -739,6 +800,12 @@ private fun NavigatingOverlay(
             ) {
                 Speedometer(speedKmh = state.vehicle?.speedKmh ?: 0f)
                 MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
+                RecenterButton(
+                    onClick = actions.onRecenter,
+                    description = "Ricentra la camera sul veicolo",
+                    following = state.isFollowingCamera && !navigating.isOverviewMode,
+                    highlightBorder = !state.isFollowingCamera || navigating.isOverviewMode,
+                )
             }
         } else {
             // PORTRAIT MODE:
@@ -756,10 +823,8 @@ private fun NavigatingOverlay(
                 NavigationRightActions(
                     voiceMode = state.voiceMode,
                     isOverviewMode = navigating.isOverviewMode,
-                    isFollowing = state.isFollowingCamera,
                     onCycleVoice = actions.onCycleVoiceMode,
                     onToggleOverview = actions.onToggleOverview,
-                    onRecenter = actions.onRecenter,
                     modifier = Modifier.align(Alignment.End),
                 )
             }
@@ -777,6 +842,19 @@ private fun NavigatingOverlay(
                 Speedometer(speedKmh = state.vehicle?.speedKmh ?: 0f)
                 MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
             }
+
+            // Bottom-right above ETA bar: always-visible locate/recenter button (pink border when detached).
+            RecenterButton(
+                onClick = actions.onRecenter,
+                description = "Ricentra la camera sul veicolo",
+                following = state.isFollowingCamera && !navigating.isOverviewMode,
+                highlightBorder = !state.isFollowingCamera || navigating.isOverviewMode,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(end = 12.dp, bottom = 90.dp),
+            )
 
             // Bottom: ETA Bar (68 dp height, 10 dp margins above nav bar).
             NavigationEtaBar(

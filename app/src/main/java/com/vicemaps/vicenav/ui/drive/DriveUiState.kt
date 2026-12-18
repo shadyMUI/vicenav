@@ -7,6 +7,7 @@ import com.vicemaps.vicenav.core.model.ThemeConfig
 import com.vicemaps.vicenav.core.model.TripStats
 import com.vicemaps.vicenav.core.model.VehicleState
 import com.vicemaps.vicenav.map.PoiSelection
+import com.vicemaps.vicenav.offline.OfflineRegion
 import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.search.PoiDetails
 import com.vicemaps.vicenav.themes.LoadedTheme
@@ -42,6 +43,11 @@ data class DriveUiState(
     val poiDetails: PoiDetails? = null,
     /** Travel profile used for new routes (persisted, default car). */
     val travelMode: TravelMode = TravelMode.CAR,
+    /** Car route filters (persisted): avoid toll roads / motorways. */
+    val avoidTolls: Boolean = false,
+    val avoidMotorways: Boolean = false,
+    /** Non-null while the offline maps download screen is open. */
+    val offline: OfflineUiState? = null,
 ) {
     val themeConfig: ThemeConfig?
         get() = theme?.config

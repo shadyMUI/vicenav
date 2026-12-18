@@ -2,6 +2,7 @@ package com.vicemaps.vicenav.ui.drive
 
 import android.app.Application
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vicemaps.vicenav.config.RecentDestination
@@ -20,13 +21,20 @@ import com.vicemaps.vicenav.location.TripTracker
 import com.vicemaps.vicenav.map.MapController
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.map.RouteGeometry
+import com.vicemaps.vicenav.navigation.ActiveNavigation
+import com.vicemaps.vicenav.navigation.ItalianManeuverFormatter
 import com.vicemaps.vicenav.navigation.NavigationEngine
+import com.vicemaps.vicenav.navigation.NavigationService
+import com.vicemaps.vicenav.navigation.NavigationStatusBus
 import com.vicemaps.vicenav.navigation.VoiceGuidanceManager
+import com.vicemaps.vicenav.offline.OfflineMapDownloader
+import com.vicemaps.vicenav.offline.OfflineRegionStore
 import com.vicemaps.vicenav.routing.OsrmRouteProvider
 import com.vicemaps.vicenav.routing.RouteProvider
 import com.vicemaps.vicenav.routing.RoutingException
 import com.vicemaps.vicenav.routing.TransitRouteProvider
 import com.vicemaps.vicenav.routing.TravelMode
+import com.vicemaps.vicenav.routing.ValhallaRouteProvider
 import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.search.GeocodingRepository
@@ -71,6 +79,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val osmDetails = OsmDetailsRepository()
     private val routeProvider: RouteProvider = OsrmRouteProvider()
     private val transitProvider: RouteProvider = TransitRouteProvider()
+    private val valhallaProvider = ValhallaRouteProvider()
     private val voiceGuidance = VoiceGuidanceManager(application)
     private val deviceHeadingTracker = DeviceHeadingTracker(application)
     private val tripTracker = TripTracker()
@@ -87,6 +96,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private var gpsTracker: GpsLocationTracker? = null
     private var hostStarted = false
     private var initialized = false
+    private var navigationServiceStarted = false
 
     private val queryFlow = MutableStateFlow("")
     private var categorySearchJob: Job? = null
@@ -94,6 +104,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private var reverseGeocodeJob: Job? = null
     private var rerouteJob: Job? = null
     private var poiDetailsJob: Job? = null
+    private var offlineJob: Job? = null
     private var navigationEngine: NavigationEngine? = null
     private var routeVersionCounter = 0
     /** Snapshot of the RoutePreview kept while the user picks an intermediate stop. */
@@ -113,6 +124,8 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     themeMode = settings.themeMode,
                     voiceMode = settings.voiceMode,
                     travelMode = settings.travelMode,
+                    avoidTolls = settings.avoidTolls,
+                    avoidMotorways = settings.avoidMotorways,
                     recentDestinations = settings.recentDestinations,
                     isMockMode = settings.mockMode,
                     poiIconsEnabled = settings.poiIconsEnabled,
@@ -127,6 +140,10 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 delay(AUTO_THEME_CHECK_MILLIS)
                 if (_uiState.value.themeMode == ThemeMode.AUTO) applyThemeMode(ThemeMode.AUTO)
             }
+        }
+
+        viewModelScope.launch {
+            _uiState.collect(::publishNavigationStatus)
         }
 
         viewModelScope.launch {
@@ -167,6 +184,9 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        NavigationStatusBus.active.value = null
+        NavigationService.stop(getApplication())
+        offlineJob?.cancel()
         deviceHeadingTracker.stop()
         activeTracker.value?.stop()
         voiceGuidance.shutdown()
@@ -179,12 +199,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         refreshTracking()
     }
 
-    /** Forwarded from the host lifecycle ON_STOP. */
+    /** Forwarded from the host lifecycle ON_STOP. Guidance keeps running in background. */
     fun onHostStopped() {
         hostStarted = false
         deviceHeadingTracker.stop()
-        activeTracker.value?.stop()
+        if (!isNavigating()) activeTracker.value?.stop()
     }
+
+    private fun isNavigating(): Boolean = _uiState.value.navigation is NavigationUiState.Navigating
 
     fun setLocationPermission(granted: Boolean) {
         if (_uiState.value.hasLocationPermission == granted) return
@@ -243,6 +265,41 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
         val start = currentVehiclePoint() ?: preview.route?.coordinates?.first() ?: return
         requestRoutes(start, preview.destination, preview.stops, mode)
+    }
+
+    /** Toggles the "Evita pedaggi" car filter and recomputes the current preview. */
+    fun toggleAvoidTolls() {
+        setAvoidTolls(!_uiState.value.avoidTolls)
+    }
+
+    fun setAvoidTolls(enabled: Boolean) {
+        if (_uiState.value.avoidTolls == enabled) return
+        _uiState.update { it.copy(avoidTolls = enabled) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(avoidTolls = enabled) }
+        }
+        refreshPreviewForFilters()
+    }
+
+    /** Toggles the "Evita autostrade" car filter and recomputes the current preview. */
+    fun toggleAvoidMotorways() {
+        setAvoidMotorways(!_uiState.value.avoidMotorways)
+    }
+
+    fun setAvoidMotorways(enabled: Boolean) {
+        if (_uiState.value.avoidMotorways == enabled) return
+        _uiState.update { it.copy(avoidMotorways = enabled) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(avoidMotorways = enabled) }
+        }
+        refreshPreviewForFilters()
+    }
+
+    private fun refreshPreviewForFilters() {
+        val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
+        if (preview.mode != TravelMode.CAR || preview.isLoading) return
+        val start = currentVehiclePoint() ?: preview.route?.coordinates?.first() ?: return
+        requestRoutes(start, preview.destination, preview.stops, preview.mode)
     }
 
     fun setPoiIconsEnabled(enabled: Boolean) {
@@ -343,6 +400,95 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             mapController.recenter()
         }
     }
+
+    // region Offline maps
+
+    fun openOfflineMaps() {
+        offlineJob?.cancel()
+        offlineJob = null
+        val regions = OfflineRegionStore.load(getApplication())
+        _uiState.update {
+            it.copy(
+                offline = OfflineUiState(regions = regions),
+                selectedPoi = null,
+                poiDetails = null,
+            )
+        }
+    }
+
+    fun closeOfflineMaps() {
+        offlineJob?.cancel()
+        offlineJob = null
+        _uiState.update { it.copy(offline = null) }
+    }
+
+    fun setOfflineRadius(radiusKm: Float) {
+        val clamped = radiusKm.coerceIn(
+            OfflineMapDownloader.MIN_RADIUS_KM,
+            OfflineMapDownloader.MAX_RADIUS_KM,
+        )
+        _uiState.update { state ->
+            state.copy(offline = state.offline?.copy(radiusKm = clamped, error = null))
+        }
+    }
+
+    fun downloadOfflineArea(center: GeoPoint) {
+        val offline = _uiState.value.offline ?: return
+        if (offline.downloading) return
+        val radiusKm = offline.radiusKm.toDouble()
+        val total = OfflineMapDownloader.estimateTileCount(center, radiusKm)
+        offlineJob?.cancel()
+        offlineJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    offline = state.offline?.copy(
+                        downloading = true,
+                        downloadedTiles = 0,
+                        totalTiles = total,
+                        error = null,
+                    ),
+                )
+            }
+            try {
+                OfflineMapDownloader.download(getApplication(), center, radiusKm) { done, all ->
+                    _uiState.update { state ->
+                        state.copy(
+                            offline = state.offline?.copy(downloadedTiles = done, totalTiles = all),
+                        )
+                    }
+                }
+                val regions = OfflineRegionStore.load(getApplication())
+                _uiState.update { state ->
+                    state.copy(offline = state.offline?.copy(downloading = false, regions = regions))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _uiState.update { state ->
+                    state.copy(
+                        offline = state.offline?.copy(
+                            downloading = false,
+                            error = "Download non riuscito. Controlla la connessione.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteOfflineRegion(id: String) {
+        offlineJob?.cancel()
+        offlineJob = null
+        val regions = OfflineRegionStore.remove(getApplication(), id)
+        _uiState.update { state ->
+            state.copy(offline = state.offline?.copy(regions = regions, downloading = false))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            OfflineMapDownloader.pruneCache(getApplication(), regions)
+        }
+    }
+
+    // endregion
 
     // region Search & recents
 
@@ -658,13 +804,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         routingJob = viewModelScope.launch {
             try {
-                val routes = providerFor(mode).routes(
-                    start = start,
-                    destination = destination.location,
-                    destinationName = destination.title,
-                    waypoints = stops.map { it.location },
-                    mode = mode,
-                )
+                val routes = computeRoutes(start, destination, stops, mode)
                 val activeDest = (_uiState.value.navigation as? NavigationUiState.RoutePreview)
                     ?.destination ?: destination
                 val namedRoutes = routes.map { it.copy(destinationName = activeDest.title) }
@@ -688,17 +828,16 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: RoutingException) {
-                val fallback = if (mode == TravelMode.TRANSIT) {
-                    TransitRouteProvider.NO_ROUTE_MESSAGE
-                } else {
-                    "Nessun percorso trovato"
+                val state = _uiState.value
+                val filtersActive = mode == TravelMode.CAR && (state.avoidTolls || state.avoidMotorways)
+                val generic = when {
+                    mode == TravelMode.TRANSIT -> TransitRouteProvider.NO_ROUTE_MESSAGE
+                    filtersActive -> "Nessun percorso trovato con i filtri attivi. Prova a disattivarli."
+                    else -> "Nessun percorso trovato"
                 }
-                setPreviewError(
-                    destination,
-                    error.message?.takeIf { it.isNotBlank() } ?: fallback,
-                    stops,
-                    mode,
-                )
+                val message = error.message?.takeIf { it.isNotBlank() && it != "Nessun percorso trovato" }
+                    ?: generic
+                setPreviewError(destination, message, stops, mode)
             } catch (_: IOException) {
                 setPreviewError(destination, "Percorso non disponibile. Controlla la connessione.", stops, mode)
             } catch (_: Exception) {
@@ -709,6 +848,33 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun providerFor(mode: TravelMode): RouteProvider =
         if (mode == TravelMode.TRANSIT) transitProvider else routeProvider
+
+    /** Car routes with active toll/motorway filters go through Valhalla; all others use OSRM. */
+    private suspend fun computeRoutes(
+        start: GeoPoint,
+        destination: PlaceSuggestion,
+        stops: List<PlaceSuggestion>,
+        mode: TravelMode,
+    ): List<RouteResult> {
+        val state = _uiState.value
+        if (mode == TravelMode.CAR && (state.avoidTolls || state.avoidMotorways)) {
+            return valhallaProvider.routes(
+                start = start,
+                destination = destination.location,
+                destinationName = destination.title,
+                waypoints = stops.map { it.location },
+                avoidTolls = state.avoidTolls,
+                avoidMotorways = state.avoidMotorways,
+            )
+        }
+        return providerFor(mode).routes(
+            start = start,
+            destination = destination.location,
+            destinationName = destination.title,
+            waypoints = stops.map { it.location },
+            mode = mode,
+        )
+    }
 
     private fun NavigationUiState.RoutePreview.toOverlay(version: Int): RouteOverlay? {
         val selected = route ?: return null
@@ -935,13 +1101,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         job = viewModelScope.launch {
             try {
                 val mode = _uiState.value.travelMode
-                val newRoute = providerFor(mode).route(
-                    start = start,
-                    destination = destination.location,
-                    destinationName = destination.title,
-                    waypoints = remainingStops.map { it.location },
-                    mode = mode,
-                )
+                val newRoute = computeRoutes(start, destination, remainingStops, mode).first()
                 val nav = _uiState.value.navigation as? NavigationUiState.Navigating ?: return@launch
                 if (nav.destination.id != destination.id) return@launch
                 val engine = navigationEngine ?: return@launch
@@ -1144,7 +1304,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             activeTracker.value = desired
         }
 
-        if (hostStarted) {
+        if (hostStarted || isNavigating()) {
             desired.start()
         } else {
             desired.stop()
@@ -1160,6 +1320,30 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         mapController.setDeviceHeading(heading)
+    }
+
+    /** Mirrors active guidance into the foreground service notification and home widget. */
+    private fun publishNavigationStatus(state: DriveUiState) {
+        val nav = state.navigation as? NavigationUiState.Navigating
+        if (nav == null) {
+            NavigationStatusBus.active.value = null
+            if (navigationServiceStarted) {
+                navigationServiceStarted = false
+                NavigationService.stop(getApplication())
+            }
+            return
+        }
+        NavigationStatusBus.active.value = ActiveNavigation(
+            destinationTitle = nav.destination.title,
+            instruction = ItalianManeuverFormatter.formatBannerInstruction(nav.currentStep),
+            distanceText = ItalianManeuverFormatter.formatBannerDistance(nav.distanceToNextManeuverMeters),
+            remainingDistanceMeters = nav.remainingDistanceMeters,
+            remainingDurationSeconds = nav.remainingDurationSeconds,
+        )
+        if (!navigationServiceStarted) {
+            navigationServiceStarted = true
+            runCatching { ContextCompat.startForegroundService(getApplication(), android.content.Intent(getApplication(), NavigationService::class.java)) }
+        }
     }
 
     private fun resetSession() {

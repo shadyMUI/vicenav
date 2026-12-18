@@ -41,4 +41,7 @@ data class AppSettings(
     val recentDestinations: List<RecentDestination> = emptyList(),
     val poiIconsEnabled: Boolean = true,
     val travelMode: TravelMode = TravelMode.CAR,
+    /** Car route filters: avoid toll roads / motorways. */
+    val avoidTolls: Boolean = false,
+    val avoidMotorways: Boolean = false,
 )

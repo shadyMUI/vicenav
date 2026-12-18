@@ -1,0 +1,688 @@
+[
+ {
+  "city": "L'Aquila",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Chieti",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Pescara",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Teramo",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Potenza",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Matera",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Catanzaro",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Cosenza",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Crotone",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Reggio Calabria",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Vibo Valentia",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Napoli",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "SUBWAY"
+  ]
+ },
+ {
+  "city": "Avellino",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Benevento",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Caserta",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Salerno",
+  "status": "OK",
+  "modes": [
+   "METRO",
+   "REGIONAL_RAIL"
+  ]
+ },
+ {
+  "city": "Bologna",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Ferrara",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Forlì",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Modena",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Parma",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Piacenza",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Ravenna",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Reggio Emilia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Rimini",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Trieste",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Gorizia",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Pordenone",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Udine",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Roma",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "SUBWAY"
+  ]
+ },
+ {
+  "city": "Frosinone",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Latina",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "REGIONAL_RAIL"
+  ]
+ },
+ {
+  "city": "Rieti",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Viterbo",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Genova",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "SUBWAY"
+  ]
+ },
+ {
+  "city": "Imperia",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "La Spezia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Savona",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Milano",
+  "status": "OK",
+  "modes": [
+   "SUBWAY"
+  ]
+ },
+ {
+  "city": "Bergamo",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Brescia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Como",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Cremona",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Lecco",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Lodi",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Mantova",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Monza",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Pavia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Sondrio",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Varese",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Ancona",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Ascoli Piceno",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Fermo",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Macerata",
+  "status": "OK",
+  "modes": [
+   "REGIONAL_RAIL"
+  ]
+ },
+ {
+  "city": "Pesaro",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Urbino",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Campobasso",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Isernia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Torino",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "TRAM"
+  ]
+ },
+ {
+  "city": "Alessandria",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Asti",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Biella",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Cuneo",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Novara",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Verbania",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Vercelli",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Bari",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Barletta",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Andria",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Trani",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Brindisi",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Foggia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Lecce",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Taranto",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Cagliari",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Nuoro",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Oristano",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Sassari",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Carbonia",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Palermo",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "REGIONAL_RAIL"
+  ]
+ },
+ {
+  "city": "Agrigento",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Caltanissetta",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Catania",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "REGIONAL_RAIL",
+   "SUBWAY"
+  ]
+ },
+ {
+  "city": "Enna",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Messina",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Ragusa",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Siracusa",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Trapani",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Firenze",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Arezzo",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Grosseto",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Livorno",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Lucca",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Massa",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Pisa",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Pistoia",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Prato",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Siena",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Trento",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Bolzano",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Perugia",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Terni",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Aosta",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Venezia",
+  "status": "OK",
+  "modes": [
+   "FERRY"
+  ]
+ },
+ {
+  "city": "Belluno",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Padova",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Rovigo",
+  "status": "NO_TRANSIT",
+  "modes": []
+ },
+ {
+  "city": "Treviso",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Verona",
+  "status": "OK",
+  "modes": [
+   "BUS"
+  ]
+ },
+ {
+  "city": "Vicenza",
+  "status": "OK",
+  "modes": [
+   "BUS",
+   "REGIONAL_RAIL"
+  ]
+ }
+]

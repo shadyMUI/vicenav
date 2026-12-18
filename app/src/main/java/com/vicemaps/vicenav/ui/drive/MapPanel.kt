@@ -44,6 +44,7 @@ import com.vicemaps.vicenav.map.PoiCategory
 import com.vicemaps.vicenav.map.PoiIconFactory
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.map.RouteGeometry
+import com.vicemaps.vicenav.offline.OfflineMapServer
 import com.vicemaps.vicenav.themes.LoadedTheme
 import com.vicemaps.vicenav.themes.ThemeRepository
 import kotlinx.coroutines.isActive
@@ -313,7 +314,7 @@ fun MapPanel(
         loadedStyle = null
         val isNight = theme?.config?.id == ThemeRepository.NIGHT_THEME_ID
         val iconDensity = density.density
-        map.setStyle(Style.Builder().fromJson(json)) { style ->
+        map.setStyle(Style.Builder().fromJson(OfflineMapServer.rewriteStyle(context, json))) { style ->
             // POI layers sit above buildings and street labels; route and cursor go on top of them.
             installPoiLayers(
                 style = style,

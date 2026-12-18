@@ -172,6 +172,7 @@ fun QuickSettingsPanel(
     onSelectVoiceMode: (VoiceGuidanceMode) -> Unit,
     poiIconsEnabled: Boolean,
     onTogglePoiIcons: (Boolean) -> Unit,
+    onOpenOfflineMaps: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -204,6 +205,21 @@ fun QuickSettingsPanel(
             onSelect = { index -> onTogglePoiIcons(index == 0) },
             descriptions = listOf("Mostra icone POI", "Nascondi icone POI"),
         )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HudLabel(text = "Mappe offline", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .clip(HudStyle.ChipShape)
+                .background(HudStyle.SurfaceSecondary)
+                .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+                .clickable(role = Role.Button, onClick = onOpenOfflineMaps)
+                .semantics { contentDescription = "Apri mappe offline" }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            HudLabel(text = "Scarica aree", color = HudStyle.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -588,6 +604,42 @@ private fun TravelModeSelector(
     }
 }
 
+/** Small toggle chip for car route filters (Evita pedaggi / Evita autostrade). */
+@Composable
+private fun FilterChipButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val textColor = when {
+        !enabled -> HudStyle.Muted
+        selected -> HudStyle.SelectedText
+        else -> HudStyle.Text
+    }
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .clip(HudStyle.ChipShape)
+            .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+            .border(1.dp, if (selected) HudStyle.Pink else HudStyle.SubtleBorder, HudStyle.ChipShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            fontFamily = ViceSans,
+            maxLines = 1,
+        )
+    }
+}
+
 /**
  * Compact bottom sheet card for RoutePreview:
  * - 2 dp pink accent line across top edge
@@ -606,6 +658,10 @@ fun RoutePreviewCard(
     onAddStop: () -> Unit,
     onRemoveStop: (Int) -> Unit,
     onSelectTravelMode: (TravelMode) -> Unit,
+    avoidTolls: Boolean = false,
+    avoidMotorways: Boolean = false,
+    onToggleAvoidTolls: () -> Unit = {},
+    onToggleAvoidMotorways: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     HudPanel(
@@ -704,6 +760,28 @@ fun RoutePreviewCard(
                 selected = preview.mode,
                 onSelect = onSelectTravelMode,
             )
+            if (preview.mode == TravelMode.CAR) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilterChipButton(
+                        label = "Evita pedaggi",
+                        selected = avoidTolls,
+                        enabled = !preview.isLoading,
+                        onClick = onToggleAvoidTolls,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChipButton(
+                        label = "Evita autostrade",
+                        selected = avoidMotorways,
+                        enabled = !preview.isLoading,
+                        onClick = onToggleAvoidMotorways,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             when {
                 preview.isLoading -> {
@@ -883,16 +961,14 @@ fun RoutePreviewCard(
  * Right-side quick controls during active guidance (44 dp square dark buttons, 10 dp spacing):
  * 1. Audio TTS mode (VOCE / BREVE / MUTO)
  * 2. Route Overview toggle
- * 3. Recenter button (shown ONLY when user panned away or overview is active, pink 1.5 dp border)
+ * (Recenter lives bottom-right, always visible, like in Explore.)
  */
 @Composable
 fun NavigationRightActions(
     voiceMode: VoiceGuidanceMode,
     isOverviewMode: Boolean,
-    isFollowing: Boolean,
     onCycleVoice: () -> Unit,
     onToggleOverview: () -> Unit,
-    onRecenter: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -914,15 +990,6 @@ fun NavigationRightActions(
             onClick = onToggleOverview,
             highlightBorder = isOverviewMode,
         ) { color -> drawOverviewGlyph(color) }
-
-        if (!isFollowing || isOverviewMode) {
-            RecenterButton(
-                onClick = onRecenter,
-                description = "Ricentra la camera sul veicolo",
-                following = false,
-                highlightBorder = true,
-            )
-        }
     }
 }
 
