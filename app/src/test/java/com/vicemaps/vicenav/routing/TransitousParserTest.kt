@@ -13,6 +13,7 @@ class TransitousParserTest {
           "itineraries": [
             {
               "duration": 1020,
+              "endTime": "2026-12-18T22:34:00Z",
               "legs": [
                 {
                   "mode": "WALK",
@@ -31,6 +32,12 @@ class TransitousParserTest {
                   "headsign": "sesto 1 maggio fs",
                   "routeShortName": "M1",
                   "routeLongName": "Sesto 1 Maggio FS - Rho Fiera",
+                  "intermediateStops": [
+                    {"name": "SAN BABILA"},
+                    {"name": "PALESTRO"},
+                    {"name": "PORTA VENEZIA"},
+                    {"name": "LIMA"}
+                  ],
                   "legGeometry": {"points": "ooidbZo}lhnDoljBopxD", "precision": 7}
                 },
                 {
@@ -86,6 +93,9 @@ class TransitousParserTest {
         assertEquals("DUOMO M1", route.steps[1].roadName)
         assertEquals("M1", route.steps[2].roadName)
         assertEquals("sesto 1 maggio fs", route.steps[2].headsign)
+        assertEquals(5, route.steps[2].transitStopsCount)
+        assertEquals("LORETO M1", route.steps[2].transitAlightStop)
+        assertEquals(java.time.Instant.parse("2026-12-18T22:34:00Z").toEpochMilli(), route.arrivalEpochMillis)
         assertEquals("Miami", route.steps[3].roadName)
         assertEquals(0, route.steps[1].geometryStartIndex)
         assertEquals(1, route.steps[2].geometryStartIndex)

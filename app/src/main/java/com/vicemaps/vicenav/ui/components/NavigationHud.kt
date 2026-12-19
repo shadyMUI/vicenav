@@ -42,6 +42,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,7 +56,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.SavedPlace
+import com.vicemaps.vicenav.config.SavedPlaceKind
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
 import com.vicemaps.vicenav.routing.TravelMode
@@ -172,6 +180,8 @@ fun QuickSettingsPanel(
     onSelectVoiceMode: (VoiceGuidanceMode) -> Unit,
     poiIconsEnabled: Boolean,
     onTogglePoiIcons: (Boolean) -> Unit,
+    cameraSwitchAnimation: Boolean = true,
+    onToggleCameraSwitchAnimation: (Boolean) -> Unit = {},
     onOpenOfflineMaps: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -204,6 +214,16 @@ fun QuickSettingsPanel(
             selectedIndex = if (poiIconsEnabled) 0 else 1,
             onSelect = { index -> onTogglePoiIcons(index == 0) },
             descriptions = listOf("Mostra icone POI", "Nascondi icone POI"),
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HudLabel(text = "Animazione camera", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(6.dp))
+        HudTabs(
+            labels = listOf("On", "Off"),
+            selectedIndex = if (cameraSwitchAnimation) 0 else 1,
+            onSelect = { index -> onToggleCameraSwitchAnimation(index == 0) },
+            descriptions = listOf("Animazione camera attiva", "Animazione camera disattivata"),
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -262,10 +282,27 @@ fun ActiveSearchBar(
                 textStyle = TextStyle(color = HudStyle.Text, fontSize = 15.sp, fontFamily = ViceSans),
                 cursorBrush = SolidColor(HudStyle.Pink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onSearchAction() },
+                    onDone = { onSearchAction() },
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
+                    .onPreviewKeyEvent { event ->
+                        if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
+                            when (event.type) {
+                                KeyEventType.KeyDown -> true
+                                KeyEventType.KeyUp -> {
+                                    onSearchAction()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    }
                     .semantics { contentDescription = "Cerca destinazione" },
                 decorationBox = { innerTextField ->
                     Box(contentAlignment = Alignment.CenterStart) {
@@ -304,6 +341,67 @@ fun ActiveSearchBar(
 }
 
 @Composable
+fun MapLayersButton(
+    layersOpen: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ActionSquareButton(
+        description = "Livelli mappa",
+        onClick = onClick,
+        highlightBorder = layersOpen,
+        modifier = modifier,
+    ) { color -> drawLayersGlyph(color) }
+}
+
+@Composable
+fun MapLayersPanel(
+    selected: MapLayerMode,
+    onSelect: (MapLayerMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(HudStyle.PanelShape)
+            .background(HudStyle.SurfacePanel)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        HudLabel(text = "Livelli mappa", color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            MapLayerMode.entries.forEach { mode ->
+                val isSelected = mode == selected
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(HudStyle.ChipShape)
+                        .background(if (isSelected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                        .border(
+                            1.dp,
+                            if (isSelected) HudStyle.Pink else HudStyle.SubtleBorder,
+                            HudStyle.ChipShape,
+                        )
+                        .clickable(role = Role.Button) { onSelect(mode) }
+                        .semantics { contentDescription = "Livello mappa ${mode.label}" }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (isSelected) HudStyle.SelectedText else HudStyle.Text,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontFamily = ViceSans,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SearchResultsDropdown(
     searching: NavigationUiState.Searching,
     recents: List<RecentDestination>,
@@ -312,6 +410,12 @@ fun SearchResultsDropdown(
     onRemoveRecent: (String) -> Unit,
     onToggleSort: () -> Unit,
     modifier: Modifier = Modifier,
+    savedPlaces: List<SavedPlace> = emptyList(),
+    onSelectSavedPlace: (SavedPlace) -> Unit = {},
+    onPickHomeOrWork: (SavedPlaceKind) -> Unit = {},
+    onRemoveSavedPlace: (String) -> Unit = {},
+    onSelectAlongRouteCategory: (QuickSearchCategory) -> Unit = {},
+    onShowOnMap: (() -> Unit)? = null,
 ) {
     val showRecents = searching.query.isBlank() && searching.activeCategory == null
     Column(
@@ -324,7 +428,68 @@ fun SearchResultsDropdown(
             .verticalScroll(rememberScrollState()),
     ) {
         when {
+            showRecents && searching.addStopDuringNavigation -> {
+                Text(
+                    text = "CERCA LUNGO IL PERCORSO",
+                    color = HudStyle.Muted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ViceSans,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
+                )
+                QuickCategoryRow(
+                    onSelectCategory = onSelectAlongRouteCategory,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+            showRecents && searching.savedPlacePickerKind != null -> {
+                val label = if (searching.savedPlacePickerKind == SavedPlaceKind.HOME) "Casa" else "Lavoro"
+                StatusRow("Digita l'indirizzo per impostare $label")
+            }
             showRecents -> {
+                if (!searching.addStopMode) {
+                    val home = savedPlaces.firstOrNull { it.kind == SavedPlaceKind.HOME }
+                    val work = savedPlaces.firstOrNull { it.kind == SavedPlaceKind.WORK }
+                    val favorites = savedPlaces.filter { it.kind == SavedPlaceKind.FAVORITE }
+                    Text(
+                        text = "LUOGHI SALVATI",
+                        color = HudStyle.Muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SavedShortcutChip(
+                            label = "Casa",
+                            subtitle = home?.title ?: "Imposta",
+                            modifier = Modifier.weight(1f),
+                            onClick = { if (home != null) onSelectSavedPlace(home) else onPickHomeOrWork(SavedPlaceKind.HOME) },
+                        )
+                        SavedShortcutChip(
+                            label = "Lavoro",
+                            subtitle = work?.title ?: "Imposta",
+                            modifier = Modifier.weight(1f),
+                            onClick = { if (work != null) onSelectSavedPlace(work) else onPickHomeOrWork(SavedPlaceKind.WORK) },
+                        )
+                    }
+                    favorites.forEach { place ->
+                        SavedFavoriteRow(
+                            place = place,
+                            onClick = { onSelectSavedPlace(place) },
+                            onRemove = { onRemoveSavedPlace(place.id) },
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    RowDivider()
+                }
                 if (recents.isEmpty()) {
                     StatusRow("Digita almeno 3 caratteri o tieni premuto sulla mappa")
                 } else {
@@ -353,6 +518,7 @@ fun SearchResultsDropdown(
                     SortFilterRow(
                         sortByDistance = searching.sortByDistance,
                         onToggle = onToggleSort,
+                        onShowOnMap = onShowOnMap,
                     )
                     RowDivider()
                 }
@@ -360,7 +526,7 @@ fun SearchResultsDropdown(
                     searching.suggestions.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
                 } else {
                     searching.suggestions
-                }.take(6)
+                }.take(40)
                 shown.forEachIndexed { index, suggestion ->
                     SuggestionRow(
                         suggestion = suggestion,
@@ -426,6 +592,88 @@ private fun SuggestionRow(
 }
 
 @Composable
+private fun SavedShortcutChip(
+    label: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(HudStyle.ChipShape)
+            .background(HudStyle.SurfaceSecondary)
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = label,
+            color = HudStyle.Text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = ViceSans,
+            maxLines = 1,
+        )
+        Text(
+            text = subtitle,
+            color = if (subtitle == "Imposta") HudStyle.Pink else HudStyle.Muted,
+            fontSize = 11.sp,
+            fontFamily = ViceSans,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun SavedFavoriteRow(
+    place: SavedPlace,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) { drawPinGlyph(HudStyle.Pink) }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = place.title,
+                color = HudStyle.Text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = ViceSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (place.subtitle.isNotBlank()) {
+                Text(
+                    text = place.subtitle,
+                    color = HudStyle.Muted,
+                    fontSize = 11.sp,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clickable(role = Role.Button, onClick = onRemove)
+                .semantics { contentDescription = "Rimuovi luogo salvato" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
+        }
+    }
+}
+
+@Composable
 private fun RecentRow(
     recent: RecentDestination,
     onClick: () -> Unit,
@@ -477,6 +725,7 @@ private fun RecentRow(
 private fun SortFilterRow(
     sortByDistance: Boolean,
     onToggle: () -> Unit,
+    onShowOnMap: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -508,6 +757,28 @@ private fun SortFilterRow(
                 fontFamily = ViceSans,
                 maxLines = 1,
             )
+        }
+        if (onShowOnMap != null) {
+            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                modifier = Modifier
+                    .height(30.dp)
+                    .clip(HudStyle.ChipShape)
+                    .background(HudStyle.SurfaceSecondary)
+                    .border(1.dp, HudStyle.Pink, HudStyle.ChipShape)
+                    .clickable(role = Role.Button, onClick = onShowOnMap)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Mappa",
+                    color = HudStyle.Pink,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -658,6 +929,8 @@ fun RoutePreviewCard(
     onAddStop: () -> Unit,
     onRemoveStop: (Int) -> Unit,
     onSelectTravelMode: (TravelMode) -> Unit,
+    isOverviewMode: Boolean = false,
+    onToggleOverview: () -> Unit = {},
     avoidTolls: Boolean = false,
     avoidMotorways: Boolean = false,
     onToggleAvoidTolls: () -> Unit = {},
@@ -691,6 +964,42 @@ fun RoutePreviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                val canToggleOverview = preview.route != null && !preview.isLoading
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(HudStyle.ChipShape)
+                        .background(if (isOverviewMode) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                        .border(
+                            1.dp,
+                            when {
+                                isOverviewMode -> HudStyle.Pink
+                                else -> HudStyle.SubtleBorder
+                            },
+                            HudStyle.ChipShape,
+                        )
+                        .clickable(enabled = canToggleOverview, role = Role.Button, onClick = onToggleOverview)
+                        .semantics {
+                            contentDescription = if (isOverviewMode) "Mostra la destinazione" else "Mostra tutto il percorso"
+                        }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "PANORAMICA",
+                        color = when {
+                            !canToggleOverview -> HudStyle.Muted
+                            isOverviewMode -> HudStyle.SelectedText
+                            else -> HudStyle.Text
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = ViceSans,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                    )
                 }
                 if (preview.mode != TravelMode.TRANSIT) {
                     Spacer(modifier = Modifier.width(8.dp))
@@ -834,8 +1143,10 @@ fun RoutePreviewCard(
                             modifier = Modifier.alignByBaseline(),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
+                        val arrivalClock = preview.route.arrivalEpochMillis?.let(::formatEpochClock)
+                            ?: formatArrivalClock(preview.route.totalDurationSeconds)
                         Text(
-                            text = "${formatDistance(preview.route.totalDistanceMeters)}  •  Arrivo ${formatArrivalClock(preview.route.totalDurationSeconds)}",
+                            text = "${formatDistance(preview.route.totalDistanceMeters)}  •  Arrivo $arrivalClock",
                             color = HudStyle.Muted,
                             fontSize = 14.sp,
                             fontFamily = ViceSans,
@@ -848,6 +1159,7 @@ fun RoutePreviewCard(
             }
             if (!preview.isLoading && preview.routeOptions.size > 1) {
                 Spacer(modifier = Modifier.height(10.dp))
+                val fastestDuration = preview.routeOptions.minOf { it.totalDurationSeconds }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -856,6 +1168,13 @@ fun RoutePreviewCard(
                 ) {
                     preview.routeOptions.forEachIndexed { index, option ->
                         val selected = index == preview.selectedRouteIndex
+                        val title = option.summary.ifBlank { "Via ${index + 1}" }
+                        val delta = formatDeltaMinutes(option.totalDurationSeconds - fastestDuration)
+                        val timeLabel = if (option.totalDurationSeconds > fastestDuration + 30.0 && delta.isNotEmpty()) {
+                            delta
+                        } else {
+                            formatTravelTime(option.totalDurationSeconds)
+                        }
                         Row(
                             modifier = Modifier
                                 .height(34.dp)
@@ -871,7 +1190,7 @@ fun RoutePreviewCard(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "${option.summary.ifBlank { "Via ${index + 1}" }} · ${formatTravelTime(option.totalDurationSeconds)}",
+                                text = "$title · $timeLabel",
                                 color = if (selected) HudStyle.SelectedText else HudStyle.Text,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -970,6 +1289,7 @@ fun NavigationRightActions(
     onCycleVoice: () -> Unit,
     onToggleOverview: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddStopDuringNavigation: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier,
@@ -990,6 +1310,13 @@ fun NavigationRightActions(
             onClick = onToggleOverview,
             highlightBorder = isOverviewMode,
         ) { color -> drawOverviewGlyph(color) }
+
+        if (onAddStopDuringNavigation != null) {
+            ActionSquareButton(
+                description = "Cerca lungo il percorso",
+                onClick = onAddStopDuringNavigation,
+            ) { color -> drawSearchGlyph(color) }
+        }
     }
 }
 
@@ -1005,7 +1332,10 @@ fun NavigationEtaBar(
     onExit: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    arrivalEpochMillis: Long? = null,
 ) {
+    val arrivalClock = arrivalEpochMillis?.let(::formatEpochClock)
+        ?: formatArrivalClock(remainingDurationSeconds)
     HudPanel(
         modifier = modifier
             .fillMaxWidth()
@@ -1028,7 +1358,7 @@ fun NavigationEtaBar(
                     maxLines = 1,
                 )
                 Text(
-                    text = "${formatDistance(remainingDistanceMeters)}  •  ${formatArrivalClock(remainingDurationSeconds)}",
+                    text = "${formatDistance(remainingDistanceMeters)}  •  $arrivalClock",
                     color = HudStyle.Muted,
                     fontSize = 13.sp,
                     fontFamily = ViceSans,
@@ -1112,6 +1442,17 @@ fun ArrivedCard(
                         fontFamily = ViceSans,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                arrived.arrivalSideHint?.let { sideHint ->
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = sideHint,
+                        color = HudStyle.Pink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = ViceSans,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1428,6 +1769,32 @@ internal fun DrawScope.drawShareGlyph(color: Color) {
         lineTo(w * 0.84f, h * 0.54f)
     }
     drawPath(tray, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+internal fun DrawScope.drawLayersGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = w * 0.10f
+    val top = Path().apply {
+        moveTo(w * 0.50f, h * 0.14f)
+        lineTo(w * 0.90f, h * 0.36f)
+        lineTo(w * 0.50f, h * 0.58f)
+        lineTo(w * 0.10f, h * 0.36f)
+        close()
+    }
+    drawPath(top, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
+    val mid = Path().apply {
+        moveTo(w * 0.10f, h * 0.55f)
+        lineTo(w * 0.50f, h * 0.77f)
+        lineTo(w * 0.90f, h * 0.55f)
+    }
+    drawPath(mid, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    val bot = Path().apply {
+        moveTo(w * 0.10f, h * 0.72f)
+        lineTo(w * 0.50f, h * 0.92f)
+        lineTo(w * 0.90f, h * 0.72f)
+    }
+    drawPath(bot, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 internal fun DrawScope.drawCategoryGlyph(category: QuickSearchCategory, color: Color) {

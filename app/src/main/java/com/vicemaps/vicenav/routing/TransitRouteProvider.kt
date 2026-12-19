@@ -30,7 +30,8 @@ class TransitRouteProvider(
         destinationName: String,
         waypoints: List<GeoPoint>,
         mode: TravelMode,
-    ): RouteResult = routes(start, destination, destinationName, waypoints, mode).first()
+        startBearingDeg: Double?,
+    ): RouteResult = routes(start, destination, destinationName, waypoints, mode, startBearingDeg).first()
 
     override suspend fun routes(
         start: GeoPoint,
@@ -38,6 +39,7 @@ class TransitRouteProvider(
         destinationName: String,
         waypoints: List<GeoPoint>,
         mode: TravelMode,
+        startBearingDeg: Double?,
     ): List<RouteResult> {
         if (waypoints.isNotEmpty()) throw RoutingException(NO_STOPS_MESSAGE)
         val body = try {

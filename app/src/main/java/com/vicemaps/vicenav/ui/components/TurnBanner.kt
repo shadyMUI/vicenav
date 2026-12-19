@@ -85,16 +85,39 @@ fun TurnByTurnBanner(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ItalianManeuverFormatter.formatBannerDistance(
-                            navigating.distanceToNextManeuverMeters,
-                        ),
-                        color = HudStyle.Text,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = ViceSans,
-                        maxLines = 1,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = ItalianManeuverFormatter.formatBannerDistance(
+                                navigating.distanceToNextManeuverMeters,
+                            ),
+                            color = HudStyle.Text,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = ViceSans,
+                            maxLines = 1,
+                        )
+                        if (navigating.currentStep.exitCode.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(HudStyle.ChipShape)
+                                    .background(HudStyle.Pink)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "USCITA ${navigating.currentStep.exitCode}",
+                                    color = HudStyle.SelectedText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFamily = ViceSans,
+                                    letterSpacing = 0.5.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = ItalianManeuverFormatter.formatBannerInstruction(navigating.currentStep),
                         color = Color(0xFFE5E9F0),
@@ -105,6 +128,19 @@ fun TurnByTurnBanner(
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 19.sp,
                     )
+                    val extraLine = ItalianManeuverFormatter.formatTransitSubtext(navigating.currentStep)
+                        ?: navigating.currentStep.destinationSign.trim().takeIf { it.isNotEmpty() }
+                    if (extraLine != null) {
+                        Text(
+                            text = extraLine,
+                            color = HudStyle.Pink,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = ViceSans,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -203,11 +239,20 @@ private fun LaneGuidanceStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         lanes.forEach { lane ->
-            val color = if (lane.valid) Color.White else HudStyle.LaneMuted
-            val primaryIndication = lane.indications.firstOrNull()?.lowercase(Locale.ROOT) ?: "straight"
+            val indications = lane.indications
+                .map { it.lowercase(Locale.ROOT) }
+                .ifEmpty { listOf("straight") }
+                .distinct()
+            val primaryColor = if (lane.valid) Color.White else HudStyle.LaneMuted
+            val secondaryColor = if (lane.valid) Color.White.copy(alpha = 0.55f) else HudStyle.LaneMuted.copy(alpha = 0.55f)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    drawLaneArrow(primaryIndication, color)
+                Canvas(modifier = Modifier.size(22.dp)) {
+                    if (indications.size > 1) {
+                        indications.drop(1).forEach { indication ->
+                            drawLaneArrow(indication, secondaryColor)
+                        }
+                    }
+                    drawLaneArrow(indications.first(), primaryColor)
                 }
                 if (lane.valid) {
                     Spacer(modifier = Modifier.height(2.dp))

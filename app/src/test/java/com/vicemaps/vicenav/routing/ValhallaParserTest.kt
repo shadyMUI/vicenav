@@ -133,5 +133,65 @@ class ValhallaParserTest {
         val onlyTolls = provider.buildRequestJson(start, end, avoidTolls = true)
         assertTrue(onlyTolls.contains("\"use_tolls\":0"))
         assertTrue(!onlyTolls.contains("use_highways"))
+
+        val withHeading = provider.buildRequestJson(start, end, startBearingDeg = 123.4)
+        assertTrue(withHeading.contains("\"heading\":123"))
+        assertTrue(withHeading.contains("\"heading_tolerance\":45"))
+    }
+
+    @Test
+    fun `maps valhalla ramps exits and merges accurately`() {
+        val body = """
+            {
+              "trip": {
+                "summary": {"length": 1.0, "time": 60.0},
+                "legs": [{
+                  "shape": "$shape",
+                  "maneuvers": [
+                    {"type": 18, "length": 0.2, "time": 10.0, "begin_shape_index": 0, "end_shape_index": 1},
+                    {"type": 20, "length": 0.2, "time": 10.0, "begin_shape_index": 1, "end_shape_index": 1},
+                    {"type": 37, "length": 0.3, "time": 20.0, "begin_shape_index": 1, "end_shape_index": 2},
+                    {"type": 38, "length": 0.3, "time": 20.0, "begin_shape_index": 2, "end_shape_index": 2}
+                  ]
+                }]
+              }
+            }
+        """.trimIndent()
+        val steps = ValhallaParser.parseAll(body).first().steps
+        assertEquals("on ramp" to "right", steps[0].maneuverType to steps[0].maneuverModifier)
+        assertEquals("off ramp" to "right", steps[1].maneuverType to steps[1].maneuverModifier)
+        assertEquals("merge" to "right", steps[2].maneuverType to steps[2].maneuverModifier)
+        assertEquals("merge" to "left", steps[3].maneuverType to steps[3].maneuverModifier)
+    }
+
+    @Test
+    fun `parses valhalla exit number and signpost elements`() {
+        val body = """
+            {
+              "trip": {
+                "summary": {"length": 0.5, "time": 30.0},
+                "legs": [{
+                  "shape": "$shape",
+                  "maneuvers": [
+                    {
+                      "type": 20,
+                      "length": 0.5,
+                      "time": 30.0,
+                      "begin_shape_index": 0,
+                      "end_shape_index": 2,
+                      "sign": {
+                        "exit_number_elements": [{"text": "4B"}],
+                        "exit_branch_elements": [{"text": "A51"}],
+                        "exit_toward_elements": [{"text": "Milano Est"}, {"text": "Bologna"}]
+                      }
+                    }
+                  ]
+                }]
+              }
+            }
+        """.trimIndent()
+        val step = ValhallaParser.parseAll(body).first().steps.single()
+        assertEquals("4B", step.exitCode)
+        assertEquals("A51 • Milano Est", step.destinationSign)
     }
 }

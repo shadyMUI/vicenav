@@ -30,6 +30,30 @@ data class RecentDestination(
     val location: GeoPoint,
 )
 
+/** Visual base/overlay layer selectable from the Explore map layers button. */
+@Serializable
+enum class MapLayerMode(val label: String) {
+    DEFAULT("Standard"),
+    SATELLITE("Satellite"),
+    TRANSIT("Trasporti"),
+    BIKE("Bici"),
+}
+
+/** Category of a locally saved place (Home, Work, or starred favorite). */
+@Serializable
+enum class SavedPlaceKind { HOME, WORK, FAVORITE }
+
+/** User-saved place persisted inside [AppSettings]. */
+@Serializable
+data class SavedPlace(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val location: GeoPoint,
+    val kind: SavedPlaceKind = SavedPlaceKind.FAVORITE,
+    val iconId: String = "poi_place",
+)
+
 /**
  * User preferences persisted as JSON through DataStore.
  */
@@ -44,4 +68,10 @@ data class AppSettings(
     /** Car route filters: avoid toll roads / motorways. */
     val avoidTolls: Boolean = false,
     val avoidMotorways: Boolean = false,
+    /** Cinematic camera flight on destination search (persisted, default ON). */
+    val cameraSwitchAnimation: Boolean = true,
+    /** Locally saved places (Home, Work and starred favorites). */
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    /** Selected map layer (Standard, Satellite, Transit, Bike). */
+    val mapLayerMode: MapLayerMode = MapLayerMode.DEFAULT,
 )

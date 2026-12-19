@@ -39,7 +39,8 @@ data class NavigationUpdate(
  * Projects vehicle positions onto the active [RouteResult] polyline (searching forward first so
  * overlapping or looping routes never jump backwards), tracks step advancement, computes exact
  * along-route distances and ETA, detects sustained off-route deviations (> 40 m for >= 3 s with
- * an 8 s cooldown), and detects destination arrival (<= 25 m on the final step).
+ * an 8 s cooldown), tracks passed intermediate stops ([passedWaypointCount]), and detects
+ * destination arrival (<= 40 m on the final step).
  */
 class NavigationEngine(
     initialRoute: RouteResult,
@@ -63,6 +64,11 @@ class NavigationEngine(
     private var offRouteSinceMillis: Long? = null
     private var cooldownUntilMillis: Long = 0L
     private var rerouteInFlight: Boolean = false
+    private var consecutiveRerouteFailures: Int = 0
+
+    /** Number of intermediate waypoint steps already passed on the current route. */
+    var passedWaypointCount: Int = 0
+        private set
 
     val activeRoute: RouteResult get() = route
 
@@ -73,14 +79,18 @@ class NavigationEngine(
     /** Replaces the active route (e.g. after a successful off-route reroute). */
     fun replaceRoute(newRoute: RouteResult, nowMillis: Long) {
         loadRoute(newRoute, resetCooldown = false, nowMillis = nowMillis)
+        consecutiveRerouteFailures = 0
         cooldownUntilMillis = nowMillis + rerouteCooldownMillis
     }
 
-    /** Marks a failed reroute attempt so the engine waits for the cooldown before retrying. */
+    /** Marks a failed reroute attempt with exponential backoff before retrying. */
     fun onRerouteFailed(nowMillis: Long) {
         rerouteInFlight = false
         offRouteSinceMillis = null
-        cooldownUntilMillis = nowMillis + rerouteCooldownMillis
+        consecutiveRerouteFailures++
+        val shift = (consecutiveRerouteFailures - 1).coerceIn(0, 3)
+        val backoff = (rerouteCooldownMillis shl shift).coerceAtMost(MAX_REROUTE_COOLDOWN_MILLIS)
+        cooldownUntilMillis = nowMillis + backoff
     }
 
     private fun loadRoute(newRoute: RouteResult, resetCooldown: Boolean, nowMillis: Long) {
@@ -124,9 +134,11 @@ class NavigationEngine(
         }
         approachedCurrentManeuver = false
         hasArrived = false
+        passedWaypointCount = 0
         offRouteSinceMillis = null
         rerouteInFlight = false
         if (resetCooldown) {
+            consecutiveRerouteFailures = 0
             cooldownUntilMillis = nowMillis
         }
     }
@@ -144,7 +156,7 @@ class NavigationEngine(
         val prevManeuverAlong = effectiveSteps.getOrNull(currentStepIndex - 1)?.let { prev ->
             cumulativeMeters[prev.geometryStartIndex.coerceIn(0, cumulativeMeters.lastIndex)]
         } ?: 0.0
-        val approachDistance = (maneuverAlong - prevManeuverAlong).coerceAtLeast(step.distanceMeters)
+        val approachDistance = (maneuverAlong - prevManeuverAlong).coerceAtLeast(0.0)
         val distToNextManeuver = (maneuverAlong - alongMeters).coerceAtLeast(0.0)
 
         val nextStep = effectiveSteps.getOrNull(currentStepIndex + 1)
@@ -153,20 +165,30 @@ class NavigationEngine(
             (cumulativeMeters[nextIdx] - maneuverAlong).coerceAtLeast(0.0)
         }
 
-        // Lanes for the upcoming turn may live on the upcoming step itself or on the preceding
-        // step's final intersection (OSRM convention).
-        val rawLanes = step.lanes.ifEmpty {
-            effectiveSteps.getOrNull(currentStepIndex - 1)?.lanes.orEmpty()
-        }
-        val lanes = if (rawLanes.size >= 2) rawLanes else emptyList()
+        // Lanes belong strictly to the upcoming maneuver step (OSRM intersections[0]).
+        val lanes = if (step.lanes.size >= 2) step.lanes else emptyList()
 
         val remainingMeters = (totalLengthMeters - alongMeters).coerceAtLeast(0.0)
-        val remainingDuration = estimateRemainingDuration(remainingMeters)
+        val remainingDuration = estimateRemainingDuration(
+            remainingMeters = remainingMeters,
+            distToNextManeuver = distToNextManeuver,
+            approachDistance = approachDistance,
+        )
 
+        val vehiclePoint = GeoPoint(vehicle.lat, vehicle.lon)
+        val directToDestMeters = localDistance(vehiclePoint, route.destinationLocation)
+        val directToEndMeters = localDistance(vehiclePoint, route.coordinates.last())
+        val closestEndMeters = min(directToDestMeters, directToEndMeters)
         val isOnLastStep = currentStepIndex >= effectiveSteps.lastIndex
-        if (!hasArrived && isOnLastStep &&
-            remainingMeters <= arrivalRadiusMeters &&
-            projection.offsetMeters <= arrivalRadiusMeters
+        val passedEndOfRoute = isOnLastStep &&
+            projection.segmentIndex >= route.coordinates.lastIndex - 1 &&
+            alongMeters >= totalLengthMeters - 1.0 &&
+            closestEndMeters <= arrivalRadiusMeters * ARRIVAL_OVERSHOOT_FACTOR
+        if (!hasArrived && isOnLastStep && (
+                remainingMeters <= arrivalRadiusMeters ||
+                    closestEndMeters <= arrivalRadiusMeters ||
+                    passedEndOfRoute
+                )
         ) {
             hasArrived = true
             offRouteSinceMillis = null
@@ -175,12 +197,14 @@ class NavigationEngine(
 
         var rerouteRequired = false
         var backOnRoute = false
-        if (!hasArrived) {
+        val nearDestination = isOnLastStep && closestEndMeters <= ARRIVAL_NO_REROUTE_RADIUS_METERS
+        if (!hasArrived && !nearDestination) {
             val ignoreNoisy = vehicle.accuracy > MAX_ACCURACY_METERS
             if (!ignoreNoisy) {
                 val threshold = max(offRouteThresholdMeters, vehicle.accuracy.toDouble() + ACCURACY_MARGIN_METERS)
                 if (projection.offsetMeters <= threshold) {
                     offRouteSinceMillis = null
+                    consecutiveRerouteFailures = 0
                     if (rerouteInFlight) {
                         rerouteInFlight = false
                         backOnRoute = true
@@ -239,6 +263,9 @@ class NavigationEngine(
                 (alongMeters - maneuverAlong) > STEP_DEPART_MARGIN_METERS
 
             if (passedByGeometry || passedAfterApproach) {
+                if (step.maneuverType.equals("waypoint", ignoreCase = true)) {
+                    passedWaypointCount++
+                }
                 currentStepIndex++
                 approachedCurrentManeuver = false
             } else {
@@ -247,8 +274,27 @@ class NavigationEngine(
         }
     }
 
-    private fun estimateRemainingDuration(remainingMeters: Double): Double {
+    private fun estimateRemainingDuration(
+        remainingMeters: Double,
+        distToNextManeuver: Double,
+        approachDistance: Double,
+    ): Double {
         if (totalLengthMeters <= 0.0) return 0.0
+        val totalStepDuration = effectiveSteps.sumOf { it.durationSeconds.coerceAtLeast(0.0) }
+        if (totalStepDuration > 0.0) {
+            val prevDuration = effectiveSteps.getOrNull(currentStepIndex - 1)
+                ?.durationSeconds?.coerceAtLeast(0.0) ?: 0.0
+            val activeFraction = if (approachDistance > 0.0) {
+                (distToNextManeuver / approachDistance).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            var remaining = prevDuration * activeFraction
+            for (i in currentStepIndex until effectiveSteps.size) {
+                remaining += effectiveSteps[i].durationSeconds.coerceAtLeast(0.0)
+            }
+            return remaining
+        }
         val ratio = (remainingMeters / totalLengthMeters).coerceIn(0.0, 1.0)
         return route.totalDurationSeconds * ratio
     }
@@ -369,8 +415,12 @@ class NavigationEngine(
         const val DEFAULT_OFF_ROUTE_THRESHOLD_METERS = 40.0
         const val DEFAULT_OFF_ROUTE_DURATION_MILLIS = 3_000L
         const val DEFAULT_REROUTE_COOLDOWN_MILLIS = 8_000L
-        const val DEFAULT_ARRIVAL_RADIUS_METERS = 25.0
+        const val MAX_REROUTE_COOLDOWN_MILLIS = 60_000L
+        const val DEFAULT_ARRIVAL_RADIUS_METERS = 40.0
         const val DEFAULT_TAIL_LENGTH_METERS = 30.0
+
+        private const val ARRIVAL_OVERSHOOT_FACTOR = 1.5
+        private const val ARRIVAL_NO_REROUTE_RADIUS_METERS = 60.0
 
         private const val METERS_PER_DEG = 111_320.0
         private const val ACCURACY_MARGIN_METERS = 10.0

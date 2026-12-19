@@ -108,6 +108,66 @@ class MapControllerTest {
     }
 
     @Test
+    fun `explore follow keeps the camera north-up while the vehicle moves`() {
+        val controller = MapController()
+        controller.onLocation(fix(speedKmh = 40f, bearing = 30f))
+        assertEquals(0.0, controller.camera.value.bearingDeg, 1e-9)
+        controller.onLocation(fix(speedKmh = 40f, bearing = 120f).copy(lat = 25.7800, lon = -80.1400))
+        repeat(40) { controller.tick(0.05) }
+
+        val marker = controller.marker.value!!
+        val camera = controller.camera.value
+        assertEquals(0.0, camera.bearingDeg, 1e-9)
+        assertEquals(marker.lat, camera.lat, 1e-3)
+        assertEquals(marker.lon, camera.lon, 1e-3)
+        assertEquals(120.0, marker.puckBearingDeg, 1.0)
+    }
+
+    @Test
+    fun `explore recenter returns north-up after a manual rotation`() {
+        val controller = MapController()
+        controller.onLocation(fix(speedKmh = 40f, bearing = 30f))
+        controller.onLocation(fix(speedKmh = 40f, bearing = 30f).copy(lat = 25.7800, lon = -80.1400))
+        repeat(20) { controller.tick(0.05) }
+
+        controller.onUserGesture()
+        controller.syncCamera(lat = 25.70, lon = -80.20, zoom = 15.0, bearingDeg = 140.0, pitchDeg = 0.0)
+        controller.tick(0.05)
+        assertFalse(controller.isFollowing.value)
+
+        controller.recenter()
+        assertTrue(controller.isFollowing.value)
+        repeat(120) { controller.tick(0.05) }
+
+        val marker = controller.marker.value!!
+        val camera = controller.camera.value
+        assertEquals(marker.lat, camera.lat, 1e-4)
+        assertEquals(marker.lon, camera.lon, 1e-4)
+        assertEquals(0.0, camera.bearingDeg, 1.0)
+    }
+
+    @Test
+    fun `leaving navigation lock glides the camera back to north-up while following`() {
+        val controller = MapController()
+        controller.setNavigationLock(true)
+        controller.onLocation(fix(speedKmh = 40f, bearing = 130f))
+        controller.onLocation(fix(speedKmh = 40f, bearing = 130f).copy(lat = 25.7800, lon = -80.1400))
+        repeat(40) { controller.tick(0.05) }
+        assertEquals(130.0, controller.camera.value.bearingDeg, 2.0)
+        assertTrue(controller.isFollowing.value)
+
+        controller.setNavigationLock(false)
+        repeat(120) { controller.tick(0.05) }
+
+        val marker = controller.marker.value!!
+        val camera = controller.camera.value
+        assertEquals(0.0, camera.bearingDeg, 1.0)
+        assertEquals(marker.lat, camera.lat, 1e-4)
+        assertEquals(marker.lon, camera.lon, 1e-4)
+        assertEquals(130.0, marker.bearingDeg, 1.0)
+    }
+
+    @Test
     fun `map bearing flow normalizes live camera bearing`() {
         val controller = MapController()
         controller.onMapBearingChanged(-90.0)

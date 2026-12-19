@@ -230,6 +230,79 @@ class OsrmParserTest {
     }
 
     @Test
+    fun `request url encodes start bearing only for the first coordinate`() {
+        val url = OsrmRouteProvider(client = OkHttpClient()).buildUrl(
+            start = GeoPoint(25.7746, -80.14078),
+            destination = GeoPoint(25.7900, -80.13037),
+            waypoints = listOf(GeoPoint(25.78166, -80.13500)),
+            startBearingDeg = 359.6,
+        )
+        assertEquals("0,45;;", url.queryParameter("bearings"))
+
+        val plain = OsrmRouteProvider(client = OkHttpClient()).buildUrl(
+            start = GeoPoint(25.7746, -80.14078),
+            destination = GeoPoint(25.7900, -80.13037),
+        )
+        assertNull(plain.queryParameter("bearings"))
+    }
+
+    @Test
+    fun `step lanes come from the first intersection of the maneuver step`() {
+        val body = """
+            {
+              "code": "Ok",
+              "routes": [{
+                "distance": 500.0,
+                "duration": 60.0,
+                "geometry": {"coordinates": [[-80.140, 25.774], [-80.138, 25.776]]},
+                "legs": [{"steps": [
+                  {
+                    "distance": 500.0,
+                    "duration": 60.0,
+                    "maneuver": {"type": "turn", "modifier": "right", "location": [-80.140, 25.774]},
+                    "intersections": [
+                      {"lanes": [{"indications": ["right"], "valid": true}, {"indications": ["straight"], "valid": false}]},
+                      {"lanes": [{"indications": ["left"], "valid": true}]}
+                    ]
+                  }
+                ]}]
+              }]
+            }
+        """.trimIndent()
+
+        val lanes = OsrmParser.parse(body).steps.single().lanes
+        assertEquals(2, lanes.size)
+        assertEquals(listOf("right"), lanes[0].indications)
+        assertTrue(lanes[0].valid)
+    }
+
+    @Test
+    fun `parses exit codes and destination signposts`() {
+        val body = """
+            {
+              "code": "Ok",
+              "routes": [{
+                "distance": 500.0,
+                "duration": 40.0,
+                "geometry": {"coordinates": [[9.19, 45.46], [9.20, 45.47]]},
+                "legs": [{"steps": [
+                  {
+                    "distance": 500.0,
+                    "duration": 40.0,
+                    "exits": "12A",
+                    "destinations": "A4: Venezia, Bergamo",
+                    "maneuver": {"type": "off ramp", "modifier": "slight right", "location": [9.19, 45.46]}
+                  }
+                ]}]
+              }]
+            }
+        """.trimIndent()
+        val step = OsrmParser.parse(body).steps.single()
+        assertEquals("12A", step.exitCode)
+        assertEquals("A4: Venezia, Bergamo", step.destinationSign)
+    }
+
+    @Test
     fun `parseAll keeps alternatives in order and skips routes without geometry`() {
         val body = """
             {

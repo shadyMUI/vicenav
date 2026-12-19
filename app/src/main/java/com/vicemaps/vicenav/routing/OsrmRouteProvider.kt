@@ -11,6 +11,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * [RouteProvider] backed by public OSRM servers (full GeoJSON + steps).
@@ -32,7 +33,8 @@ class OsrmRouteProvider(
         destinationName: String,
         waypoints: List<GeoPoint>,
         mode: TravelMode,
-    ): RouteResult = routes(start, destination, destinationName, waypoints, mode).first()
+        startBearingDeg: Double?,
+    ): RouteResult = routes(start, destination, destinationName, waypoints, mode, startBearingDeg).first()
 
     override suspend fun routes(
         start: GeoPoint,
@@ -40,9 +42,10 @@ class OsrmRouteProvider(
         destinationName: String,
         waypoints: List<GeoPoint>,
         mode: TravelMode,
+        startBearingDeg: Double?,
     ): List<RouteResult> {
         val body = try {
-            client.getText(buildUrl(start, destination, waypoints, mode))
+            client.getText(buildUrl(start, destination, waypoints, mode, startBearingDeg))
         } catch (error: HttpStatusException) {
             if (error.code == 400) throw RoutingException("Nessun percorso trovato") else throw error
         }
@@ -60,6 +63,7 @@ class OsrmRouteProvider(
         destination: GeoPoint,
         waypoints: List<GeoPoint> = emptyList(),
         mode: TravelMode = TravelMode.CAR,
+        startBearingDeg: Double? = null,
     ): HttpUrl {
         val points = buildList {
             add(start)
@@ -83,6 +87,22 @@ class OsrmRouteProvider(
             .addQueryParameter("geometries", "geojson")
             .addQueryParameter("steps", "true")
             .addQueryParameter("alternatives", "true")
+            .apply {
+                val bearing = startBearingDeg?.takeIf { it.isFinite() }?.let(::normalizeBearing)
+                if (bearing != null) {
+                    val entries = List(points.size) { index ->
+                        if (index == 0) "$bearing,$START_BEARING_TOLERANCE_DEG" else ""
+                    }
+                    addQueryParameter("bearings", entries.joinToString(";"))
+                }
+            }
             .build()
+    }
+
+    private companion object {
+        const val START_BEARING_TOLERANCE_DEG = 45
+
+        fun normalizeBearing(deg: Double): Int =
+            (((deg % 360.0) + 360.0) % 360.0).roundToInt() % 360
     }
 }

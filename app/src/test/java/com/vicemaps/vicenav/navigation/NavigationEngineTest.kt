@@ -29,10 +29,7 @@ class NavigationEngineTest {
                 maneuverModifier = "straight",
                 maneuverLocation = coords.first(),
                 roundaboutExit = null,
-                lanes = listOf(
-                    LaneInfo(listOf("left"), valid = false),
-                    LaneInfo(listOf("right"), valid = true),
-                ),
+                lanes = emptyList(),
                 geometryStartIndex = 0,
             ),
             RouteStep(
@@ -45,7 +42,10 @@ class NavigationEngineTest {
                 maneuverModifier = "right",
                 maneuverLocation = coords[20],
                 roundaboutExit = null,
-                lanes = emptyList(),
+                lanes = listOf(
+                    LaneInfo(listOf("left"), valid = false),
+                    LaneInfo(listOf("right"), valid = true),
+                ),
                 geometryStartIndex = 20,
             ),
             RouteStep(
@@ -91,30 +91,90 @@ class NavigationEngineTest {
         assertEquals(1, midNorth.currentStepIndex)
         assertEquals("turn", midNorth.currentStep.maneuverType)
         assertEquals(200.0, midNorth.distanceToNextManeuverMeters, 15.0)
-        assertEquals(2, midNorth.lanes.size) // pulled from preceding step's intersection
+        assertEquals(2, midNorth.lanes.size) // taken from the upcoming maneuver step
         assertFalse(midNorth.arrived)
         assertFalse(midNorth.rerouteRequired)
         assertTrue(midNorth.passedTailCoordinates.size >= 2)
         assertTrue(midNorth.remainingRouteCoordinates.size >= 2)
 
-        // Past the corner on the east leg (index 23): must advance to final arrive step.
+        // Past the corner on the east leg (index 23): must advance to final arrive step,
+        // and must NOT leak the previous turn's lanes.
         val pastCorner = engine.onLocationUpdate(vehicleAt(route.coordinates[23]), nowMillis = 2_000L)
         assertEquals(2, pastCorner.currentStepIndex)
         assertEquals("arrive", pastCorner.currentStep.maneuverType)
+        assertTrue(pastCorner.lanes.isEmpty())
         assertTrue(pastCorner.remainingDistanceMeters in 300.0..380.0)
     }
 
     @Test
-    fun `detects arrival within 25 meters on final step`() {
+    fun `detects arrival within 40 meters on final step and avoids rerouting near destination`() {
         val route = buildLRoute()
         val engine = NavigationEngine(route)
 
         // Move past the corner first so we are on the final step.
         engine.onLocationUpdate(vehicleAt(route.coordinates[25]), nowMillis = 1_000L)
-        // Arrive 10 m before destination (index 39 -> ~20 m away).
+        // Arrive ~35 m before destination (index 38 -> ~40 m, index 39 -> ~20 m).
         val arrivedUpdate = engine.onLocationUpdate(vehicleAt(route.coordinates[39]), nowMillis = 2_000L)
         assertTrue(arrivedUpdate.arrived)
         assertFalse(arrivedUpdate.rerouteRequired)
+
+        // Slightly past the endpoint (off-line within 60 m): still arrives instead of rerouting.
+        val engine2 = NavigationEngine(route)
+        engine2.onLocationUpdate(vehicleAt(route.coordinates[25]), nowMillis = 1_000L)
+        val overshot = GeoPoint(route.coordinates.last().lat, route.coordinates.last().lon + 0.0003)
+        val overshotUpdate = engine2.onLocationUpdate(vehicleAt(overshot), nowMillis = 2_000L)
+        assertTrue(overshotUpdate.arrived)
+        assertFalse(overshotUpdate.rerouteRequired)
+    }
+
+    @Test
+    fun `tracks passed intermediate waypoints and resets count on replaceRoute`() {
+        val coords = buildList {
+            for (i in 0..10) add(GeoPoint(25.7700 + i * 0.00018, -80.1400))
+            for (i in 1..10) add(GeoPoint(25.7718 + i * 0.00018, -80.1400))
+        }
+        val steps = listOf(
+            RouteStep(0, 200.0, 20.0, "A", "", "depart", null, coords.first(), null, emptyList(), 0),
+            RouteStep(1, 0.0, 0.0, "Stop 1", "", "waypoint", null, coords[10], null, emptyList(), 10),
+            RouteStep(2, 200.0, 20.0, "B", "", "depart", null, coords[10], null, emptyList(), 10),
+            RouteStep(3, 0.0, 0.0, "End", "", "arrive", null, coords.last(), null, emptyList(), coords.lastIndex),
+        )
+        val route = RouteResult(coords, 400.0, 40.0, steps, "End", coords.last())
+        val engine = NavigationEngine(route)
+
+        assertEquals(0, engine.passedWaypointCount)
+        engine.onLocationUpdate(vehicleAt(coords[5]), nowMillis = 1_000L)
+        assertEquals(0, engine.passedWaypointCount)
+
+        engine.onLocationUpdate(vehicleAt(coords[14]), nowMillis = 2_000L)
+        assertEquals(1, engine.passedWaypointCount)
+
+        engine.replaceRoute(route, nowMillis = 3_000L)
+        assertEquals(0, engine.passedWaypointCount)
+    }
+
+    @Test
+    fun `estimates remaining duration from per step durations instead of distance ratio`() {
+        // First half: 200 m walk (180 s); second half: 200 m train (20 s).
+        val coords = listOf(
+            GeoPoint(25.7700, -80.1400),
+            GeoPoint(25.7709, -80.1400),
+            GeoPoint(25.7718, -80.1400),
+            GeoPoint(25.7727, -80.1400),
+            GeoPoint(25.7736, -80.1400),
+        )
+        val steps = listOf(
+            RouteStep(0, 0.0, 0.0, "", "", "depart", null, coords[0], null, emptyList(), 0),
+            RouteStep(1, 200.0, 180.0, "Stop", "", "walk", null, coords[0], null, emptyList(), 0),
+            RouteStep(2, 200.0, 20.0, "M1", "", "transit", null, coords[2], null, emptyList(), 2),
+            RouteStep(3, 0.0, 0.0, "End", "", "arrive", null, coords[4], null, emptyList(), 4),
+        )
+        val route = RouteResult(coords, 400.0, 200.0, steps, "End", coords.last())
+        val engine = NavigationEngine(route)
+
+        // Halfway through the walk leg (index 1): ~90 s walk left + 20 s train = ~110 s.
+        val midWalk = engine.onLocationUpdate(vehicleAt(coords[1]), nowMillis = 1_000L)
+        assertEquals(110.0, midWalk.remainingDurationSeconds, 5.0)
     }
 
     @Test
@@ -140,6 +200,10 @@ class NavigationEngineTest {
         // After cooldown expires (t = 13s), needs another 3s continuous off-route (13s -> 16s).
         assertFalse(engine.onLocationUpdate(vehicleAt(offPoint), nowMillis = 13_000L).rerouteRequired)
         assertTrue(engine.onLocationUpdate(vehicleAt(offPoint), nowMillis = 16_000L).rerouteRequired)
+
+        // Second failure backs off to 16s (until t = 32s).
+        engine.onRerouteFailed(nowMillis = 16_000L)
+        assertFalse(engine.onLocationUpdate(vehicleAt(offPoint), nowMillis = 30_000L).rerouteRequired)
     }
 
     @Test

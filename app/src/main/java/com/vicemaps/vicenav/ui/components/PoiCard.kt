@@ -75,6 +75,8 @@ fun PoiCard(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     maxHeight: Dp = 390.dp,
+    isSaved: Boolean = false,
+    onToggleSave: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val previewSize = 40.dp
@@ -192,6 +194,48 @@ fun PoiCard(
                         strokeWidth = stroke,
                         cap = StrokeCap.Round,
                     )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(HudStyle.ChipShape)
+                    .background(if (isSaved) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                    .border(
+                        1.dp,
+                        if (isSaved) HudStyle.Pink else HudStyle.SubtleBorder,
+                        HudStyle.ChipShape,
+                    )
+                    .clickable(role = Role.Button, onClick = onToggleSave)
+                    .semantics {
+                        contentDescription = if (isSaved) "Rimuovi dai salvati" else "Salva luogo"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val bookmark = Path().apply {
+                        moveTo(w * 0.22f, h * 0.10f)
+                        lineTo(w * 0.78f, h * 0.10f)
+                        lineTo(w * 0.78f, h * 0.90f)
+                        lineTo(w * 0.50f, h * 0.68f)
+                        lineTo(w * 0.22f, h * 0.90f)
+                        close()
+                    }
+                    if (isSaved) {
+                        drawPath(bookmark, HudStyle.Pink)
+                    } else {
+                        drawPath(
+                            bookmark,
+                            HudStyle.Text,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = 1.9.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                            ),
+                        )
+                    }
                 }
             }
             Box(

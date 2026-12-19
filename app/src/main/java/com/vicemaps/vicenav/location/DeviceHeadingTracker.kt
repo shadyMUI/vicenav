@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.Surface
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +22,8 @@ import kotlin.math.roundToInt
 class DeviceHeadingTracker(context: Context) : SensorEventListener {
     private val sensorManager = context.applicationContext
         .getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val displayManager = context.applicationContext
+        .getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
     private val rotationSensor: Sensor? = sensorManager?.let {
         it.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: it.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
@@ -29,6 +34,7 @@ class DeviceHeadingTracker(context: Context) : SensorEventListener {
 
     private var started = false
     private val rotationMatrix = FloatArray(9)
+    private val remappedMatrix = FloatArray(9)
     private val orientation = FloatArray(3)
 
     fun start() {
@@ -47,7 +53,8 @@ class DeviceHeadingTracker(context: Context) : SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (event.values.size < 3) return
         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-        SensorManager.getOrientation(rotationMatrix, orientation)
+        val matrix = remapForDisplayRotation(rotationMatrix)
+        SensorManager.getOrientation(matrix, orientation)
         val azimuth = Math.toDegrees(orientation[0].toDouble()).toFloat()
         val raw = BearingSmoother.normalize(azimuth)
         val previous = _headingDeg.value
@@ -66,6 +73,21 @@ class DeviceHeadingTracker(context: Context) : SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun remapForDisplayRotation(input: FloatArray): FloatArray {
+        val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val (axisX, axisY) = when (rotation) {
+            Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+            Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+            Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+            else -> return input
+        }
+        return if (SensorManager.remapCoordinateSystem(input, axisX, axisY, remappedMatrix)) {
+            remappedMatrix
+        } else {
+            input
+        }
+    }
 
     private companion object {
         const val SMOOTHING_FACTOR = 0.35f

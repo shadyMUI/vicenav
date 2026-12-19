@@ -5,7 +5,10 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.SavedPlace
+import com.vicemaps.vicenav.config.SavedPlaceKind
 import com.vicemaps.vicenav.config.SettingsRepository
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
@@ -18,6 +21,9 @@ import com.vicemaps.vicenav.location.LocationTracker
 import com.vicemaps.vicenav.location.MockDriveTracker
 import com.vicemaps.vicenav.location.MockRoute
 import com.vicemaps.vicenav.location.TripTracker
+import com.vicemaps.vicenav.map.CameraPose
+import com.vicemaps.vicenav.map.CameraSwitchAnimator
+import com.vicemaps.vicenav.map.CameraSwitchPlan
 import com.vicemaps.vicenav.map.MapController
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.map.RouteGeometry
@@ -32,12 +38,15 @@ import com.vicemaps.vicenav.offline.OfflineRegionStore
 import com.vicemaps.vicenav.routing.OsrmRouteProvider
 import com.vicemaps.vicenav.routing.RouteProvider
 import com.vicemaps.vicenav.routing.RoutingException
+import com.vicemaps.vicenav.routing.SpeedLimitRepository
 import com.vicemaps.vicenav.routing.TransitRouteProvider
 import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.routing.ValhallaRouteProvider
 import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
+import com.vicemaps.vicenav.routing.model.SpeedLimitSegment
 import com.vicemaps.vicenav.search.GeocodingRepository
+import com.vicemaps.vicenav.search.NearbyCategories
 import com.vicemaps.vicenav.search.OsmDetailsRepository
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.PoiEnrichmentRepository
@@ -68,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Owns the drive session: active [LocationTracker] (GPS or simulation), trip stats, destination
@@ -84,6 +94,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val routeProvider: RouteProvider = OsrmRouteProvider()
     private val transitProvider: RouteProvider = TransitRouteProvider()
     private val valhallaProvider = ValhallaRouteProvider()
+    private val speedLimitRepository = SpeedLimitRepository()
     private val voiceGuidance = VoiceGuidanceManager(application)
     private val deviceHeadingTracker = DeviceHeadingTracker(application)
     private val tripTracker = TripTracker()
@@ -108,11 +119,23 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private var reverseGeocodeJob: Job? = null
     private var rerouteJob: Job? = null
     private var poiDetailsJob: Job? = null
+
+    /** Place card shown before "Indicazioni": back/annulla on the route preview reopens it. */
+    private var previewReturnPoi: Pair<PoiSelection, PoiDetails?>? = null
     private var offlineJob: Job? = null
+    private var speedLimitJob: Job? = null
+    private var activeSpeedLimits: List<SpeedLimitSegment> = emptyList()
     private var navigationEngine: NavigationEngine? = null
+    private var rerouteAnnouncedForEpisode = false
+    private var lastPublishedStatusKey: PublishedStatusKey? = null
     private var routeVersionCounter = 0
+    private var cameraSwitchSeq = 0
+    /** True after picking a new destination so the next loaded route plays the search flight. */
+    private var pendingCameraFlight = false
     /** Snapshot of the RoutePreview kept while the user picks an intermediate stop. */
     private var previewSnapshot: NavigationUiState.RoutePreview? = null
+    /** Snapshot of Navigating kept while the user searches a stop along the route. */
+    private var navigatingSnapshot: NavigationUiState.Navigating? = null
 
     /** True while the simulated vehicle drives a searched route instead of the loop. */
     private var simulationOnSearchedRoute = false
@@ -130,7 +153,10 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     travelMode = settings.travelMode,
                     avoidTolls = settings.avoidTolls,
                     avoidMotorways = settings.avoidMotorways,
+                    cameraSwitchAnimation = settings.cameraSwitchAnimation,
                     recentDestinations = settings.recentDestinations,
+                    savedPlaces = settings.savedPlaces,
+                    mapLayerMode = settings.mapLayerMode,
                     isMockMode = settings.mockMode,
                     poiIconsEnabled = settings.poiIconsEnabled,
                     routeOverlay = if (settings.mockMode) loopOverlay else null,
@@ -148,6 +174,10 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             _uiState.collect(::publishNavigationStatus)
+        }
+
+        viewModelScope.launch {
+            NavigationStatusBus.stopRequests.collect { exitNavigation() }
         }
 
         viewModelScope.launch {
@@ -177,11 +207,15 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             queryFlow
-                .debounce(SEARCH_DEBOUNCE_MILLIS)
+                .debounce {
+                    if (geocoder.isUsingBackup) BACKUP_SEARCH_DEBOUNCE_MILLIS else SEARCH_DEBOUNCE_MILLIS
+                }
                 .collectLatest { query ->
                     val searching = _uiState.value.navigation as? NavigationUiState.Searching ?: return@collectLatest
-                    if (searching.activeCategory != null) return@collectLatest
-                    runSearch(query.trim())
+                    if (searching.activeCategory != null || searching.showResultsOnMap) return@collectLatest
+                    val trimmed = query.trim()
+                    if (trimmed != searching.query.trim()) return@collectLatest
+                    runSearch(trimmed)
                 }
         }
     }
@@ -191,6 +225,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         NavigationStatusBus.active.value = null
         NavigationService.stop(getApplication())
         offlineJob?.cancel()
+        speedLimitJob?.cancel()
         deviceHeadingTracker.stop()
         activeTracker.value?.stop()
         voiceGuidance.shutdown()
@@ -210,7 +245,8 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         if (!isNavigating()) activeTracker.value?.stop()
     }
 
-    private fun isNavigating(): Boolean = _uiState.value.navigation is NavigationUiState.Navigating
+    private fun isNavigating(): Boolean =
+        _uiState.value.navigation is NavigationUiState.Navigating || navigatingSnapshot != null
 
     fun setLocationPermission(granted: Boolean) {
         if (_uiState.value.hasLocationPermission == granted) return
@@ -321,38 +357,63 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Persisted toggle "ANIMAZIONE CAMERA": cinematic search flight ON / standard overview OFF. */
+    fun setCameraSwitchAnimation(enabled: Boolean) {
+        if (_uiState.value.cameraSwitchAnimation == enabled) return
+        _uiState.update { it.copy(cameraSwitchAnimation = enabled) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(cameraSwitchAnimation = enabled) }
+        }
+    }
+
     // region POI selection
 
     fun onPoiSelected(poi: PoiSelection) {
         val state = _uiState.value
         if (!state.poiIconsEnabled || state.navigation !is NavigationUiState.Explore) return
+        focusPoi(poi)
+    }
+
+    /** Shows [poi]'s info card and glides the map onto it, loading photos, info and reviews. */
+    private fun focusPoi(poi: PoiSelection, returnToExplore: Boolean = true) {
         poiDetailsJob?.cancel()
         _uiState.update {
             it.copy(
+                navigation = if (returnToExplore) NavigationUiState.Explore else it.navigation,
                 selectedPoi = poi,
                 poiFocusSeq = it.poiFocusSeq + 1,
                 poiDetails = null,
             )
         }
         poiDetailsJob = viewModelScope.launch {
-            val details: PoiDetails = runCatching {
-                coroutineScope {
-                    val osmDeferred = async {
-                        runCatching { osmDetails.detailsFor(poi.location, poi.name) }.getOrNull()
-                    }
-                    val enrichmentDeferred = async {
-                        runCatching { poiEnrichment.enrich(poi.location, poi.name) }.getOrNull()
-                    }
-                    val base = osmDeferred.await()
-                    val enriched = enrichmentDeferred.await()
-                    when {
-                        base == null && enriched == null -> PoiDetails()
-                        base == null -> enriched!!
-                        enriched == null -> base
-                        else -> base.merge(enriched)
+            val details: PoiDetails = coroutineScope {
+                val osmDeferred = async {
+                    try {
+                        osmDetails.detailsFor(poi.location, poi.name, poi.osmRef)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
                     }
                 }
-            }.getOrNull() ?: PoiDetails()
+                val enrichmentDeferred = async {
+                    try {
+                        poiEnrichment.enrich(poi.location, poi.name)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val base = osmDeferred.await()
+                val enriched = enrichmentDeferred.await()
+                when {
+                    base == null && enriched == null -> PoiDetails()
+                    base == null -> enriched!!
+                    enriched == null -> base
+                    else -> base.merge(enriched)
+                }
+            }
             _uiState.update { current ->
                 if (current.selectedPoi == poi) current.copy(poiDetails = details) else current
             }
@@ -370,16 +431,33 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateToSelectedPoi() {
         val state = _uiState.value
         val poi = state.selectedPoi ?: return
-        if (state.navigation !is NavigationUiState.Explore) return
+        val canNavigate = state.navigation is NavigationUiState.Explore ||
+            (state.navigation is NavigationUiState.Searching && state.navigation.showResultsOnMap)
+        if (!canNavigate) return
+        val returnTo = poi to state.poiDetails
         selectDestination(
             PlaceSuggestion(
-                id = "poi-${poi.location.lat}-${poi.location.lon}",
+                id = poi.osmRef ?: "poi-${poi.location.lat}-${poi.location.lon}",
                 title = poi.name,
                 subtitle = poi.categoryLabel,
                 location = poi.location,
                 distanceMeters = currentPosition().distanceTo(poi.location),
             ),
         )
+        previewReturnPoi = returnTo
+    }
+
+    /** Back from the route preview: reopens the place card the route was planned from. */
+    private fun reopenPreviewSourcePoi(): Boolean {
+        val (poi, details) = previewReturnPoi ?: return false
+        previewReturnPoi = null
+        if (_uiState.value.navigation !is NavigationUiState.RoutePreview) return false
+        endNavigation(resumeLoop = true)
+        _uiState.update {
+            it.copy(selectedPoi = poi, poiDetails = details, poiFocusSeq = it.poiFocusSeq + 1)
+        }
+        if (details == null) focusPoi(poi)
+        return true
     }
 
     // endregion
@@ -403,6 +481,22 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     fun resetNorth() {
         mapController.onUserGesture()
         _uiState.update { it.copy(northResetSeq = it.northResetSeq + 1) }
+    }
+
+    /** "PANORAMICA" in RoutePreview: toggles between destination landing view and route bounds. */
+    fun togglePreviewOverview() {
+        val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
+        if (preview.isLoading || preview.route == null) return
+        val overview = !preview.isOverviewMode
+        val updated = preview.copy(isOverviewMode = overview)
+        previewSnapshot = updated
+        _uiState.update { it.copy(navigation = updated) }
+        val plan = if (overview) {
+            CameraSwitchAnimator.buildOverviewPlan(currentCameraPose())
+        } else {
+            CameraSwitchAnimator.buildEaseToDestinationPlan(currentCameraPose(), preview.destination.location)
+        }
+        emitCameraSwitch(plan)
     }
 
     fun toggleOverviewMode() {
@@ -511,12 +605,100 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     // endregion
 
+    fun setMapLayerMode(mode: MapLayerMode) {
+        if (_uiState.value.mapLayerMode == mode) return
+        _uiState.update { it.copy(mapLayerMode = mode) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(mapLayerMode = mode) }
+        }
+    }
+
+    // region Saved places
+
+    fun toggleSavePoi(poi: PoiSelection) {
+        val existing = _uiState.value.savedPlaces.firstOrNull { saved ->
+            saved.kind == SavedPlaceKind.FAVORITE && (
+                (poi.osmRef != null && saved.id == poi.osmRef) ||
+                    saved.location.distanceTo(poi.location) <= SAVED_MATCH_METERS
+                )
+        }
+        val updated = if (existing != null) {
+            _uiState.value.savedPlaces.filterNot { it.id == existing.id }
+        } else {
+            val place = SavedPlace(
+                id = poi.osmRef ?: "fav-${poi.location.lat}-${poi.location.lon}",
+                title = poi.name,
+                subtitle = poi.categoryLabel,
+                location = poi.location,
+                kind = SavedPlaceKind.FAVORITE,
+                iconId = poi.iconId,
+            )
+            listOf(place) + _uiState.value.savedPlaces
+        }
+        _uiState.update { it.copy(savedPlaces = updated) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(savedPlaces = updated) }
+        }
+    }
+
+    fun openSavedPlacePicker(kind: SavedPlaceKind) {
+        categorySearchJob?.cancel()
+        queryFlow.value = ""
+        previewSnapshot = null
+        navigatingSnapshot = null
+        _uiState.update {
+            it.copy(
+                navigation = NavigationUiState.Searching(
+                    savedPlacePickerKind = kind,
+                    openKeyboard = true,
+                ),
+                selectedPoi = null,
+                poiDetails = null,
+            )
+        }
+    }
+
+    fun selectSavedPlace(place: SavedPlace) {
+        if (place.kind == SavedPlaceKind.HOME || place.kind == SavedPlaceKind.WORK) {
+            selectDestination(
+                PlaceSuggestion(
+                    id = place.id,
+                    title = place.title,
+                    subtitle = place.subtitle,
+                    location = place.location,
+                    distanceMeters = currentPosition().distanceTo(place.location),
+                ),
+            )
+        } else {
+            focusPoi(
+                PoiSelection(
+                    name = place.title,
+                    categoryLabel = place.subtitle.ifBlank { "Luogo salvato" },
+                    iconId = place.iconId,
+                    location = place.location,
+                    osmRef = place.id.takeIf { OSM_REF_PATTERN.matches(it) },
+                ),
+            )
+        }
+    }
+
+    fun removeSavedPlace(id: String) {
+        val updated = _uiState.value.savedPlaces.filterNot { it.id == id }
+        _uiState.update { it.copy(savedPlaces = updated) }
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(savedPlaces = updated) }
+        }
+    }
+
+    // endregion
+
     // region Search & recents
 
     fun openSearch(openKeyboard: Boolean = true) {
         categorySearchJob?.cancel()
         queryFlow.value = ""
         previewSnapshot = null
+        navigatingSnapshot = null
         _uiState.update {
             it.copy(
                 navigation = NavigationUiState.Searching(
@@ -533,11 +715,72 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         categorySearchJob?.cancel()
         queryFlow.value = ""
         val searching = _uiState.value.navigation as? NavigationUiState.Searching
+        val navSnap = navigatingSnapshot
         val snapshot = previewSnapshot
-        if (searching?.addStopMode == true && snapshot != null) {
-            _uiState.update { it.copy(navigation = snapshot) }
-        } else {
-            _uiState.update { it.copy(navigation = NavigationUiState.Explore) }
+        when {
+            searching?.addStopDuringNavigation == true && navSnap != null -> {
+                navigatingSnapshot = null
+                _uiState.update { it.copy(navigation = navSnap, selectedPoi = null, poiDetails = null) }
+                mapController.recenter()
+            }
+            searching?.addStopMode == true && snapshot != null -> {
+                _uiState.update { it.copy(navigation = snapshot, selectedPoi = null, poiDetails = null) }
+            }
+            else -> {
+                navigatingSnapshot = null
+                _uiState.update {
+                    it.copy(navigation = NavigationUiState.Explore, selectedPoi = null, poiDetails = null)
+                }
+            }
+        }
+    }
+
+    /** Switches the active search between tappable map pins and the scrollable results list. */
+    fun setSearchResultsOnMap(onMap: Boolean) {
+        val searching = _uiState.value.navigation as? NavigationUiState.Searching ?: return
+        _uiState.update { state ->
+            state.copy(
+                navigation = searching.copy(showResultsOnMap = onMap, openKeyboard = false),
+                selectedPoi = null,
+                poiDetails = null,
+                searchResultsFrameSeq = if (onMap && searching.suggestions.isNotEmpty()) {
+                    state.searchResultsFrameSeq + 1
+                } else {
+                    state.searchResultsFrameSeq
+                },
+            )
+        }
+    }
+
+    /** Handles IME Search action: shows multiple results as pins on the map like Google Maps. */
+    fun submitSearch() {
+        val searching = _uiState.value.navigation as? NavigationUiState.Searching ?: return
+        if (searching.savedPlacePickerKind != null) {
+            searching.suggestions.firstOrNull()?.let(::selectSearchSuggestion)
+            return
+        }
+        if (searching.suggestions.size == 1) {
+            selectSearchSuggestion(searching.suggestions.first())
+            return
+        }
+        if (searching.suggestions.isNotEmpty()) {
+            setSearchResultsOnMap(true)
+            return
+        }
+        val query = searching.query.trim()
+        if (query.length >= GeocodingRepository.MIN_QUERY_LENGTH) {
+            _uiState.update { state ->
+                val cur = state.navigation as? NavigationUiState.Searching ?: return@update state
+                state.copy(
+                    navigation = cur.copy(showResultsOnMap = true, openKeyboard = false),
+                    selectedPoi = null,
+                    poiDetails = null,
+                )
+            }
+            if (!searching.isLoading) {
+                categorySearchJob?.cancel()
+                categorySearchJob = viewModelScope.launch { runSearch(query) }
+            }
         }
     }
 
@@ -558,6 +801,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 current.copy(
                     query = text,
                     activeCategory = null,
+                    showResultsOnMap = false,
                     isLoading = false,
                     suggestions = emptyList(),
                     noResults = false,
@@ -567,6 +811,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 current.copy(
                     query = text,
                     activeCategory = null,
+                    showResultsOnMap = false,
                     errorMessage = null,
                     noResults = false,
                 )
@@ -579,6 +824,9 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     fun searchQuickCategory(category: QuickSearchCategory) {
         categorySearchJob?.cancel()
         queryFlow.value = ""
+        val currentSearching = _uiState.value.navigation as? NavigationUiState.Searching
+        val alongRoute = currentSearching?.addStopDuringNavigation == true && navigatingSnapshot != null
+        val navSnap = navigatingSnapshot
         _uiState.update {
             it.copy(
                 navigation = NavigationUiState.Searching(
@@ -586,12 +834,26 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     activeCategory = category,
                     openKeyboard = false,
                     isLoading = true,
+                    addStopMode = alongRoute || currentSearching?.addStopMode == true,
+                    addStopDuringNavigation = alongRoute,
+                    showResultsOnMap = true,
                 ),
             )
         }
         categorySearchJob = viewModelScope.launch {
             try {
-                val results = geocoder.searchCategory(category, near = currentPosition())
+                val anchor = if (alongRoute && navSnap != null) {
+                    routeLookaheadPoint(navSnap.route, currentPosition())
+                } else {
+                    currentPosition()
+                }
+                val raw = geocoder.searchCategory(category, near = anchor)
+                val results = if (alongRoute && navSnap != null && navSnap.route.coordinates.size >= 2) {
+                    val geom = RouteGeometry(navSnap.route.coordinates, closed = false)
+                    raw.sortedBy { geom.project(it.location.lat, it.location.lon).offsetMeters }
+                } else {
+                    raw
+                }
                 _uiState.update { state ->
                     val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
                     if (searching.activeCategory != category) return@update state
@@ -602,6 +864,11 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                             noResults = results.isEmpty(),
                             errorMessage = null,
                         ),
+                        searchResultsFrameSeq = if (results.isNotEmpty()) {
+                            state.searchResultsFrameSeq + 1
+                        } else {
+                            state.searchResultsFrameSeq
+                        },
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -661,18 +928,31 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(navigation = searching.copy(isLoading = true, errorMessage = null))
         }
         try {
-            val results = geocoder.search(query, near = currentPosition())
-            _uiState.update { state ->
-                val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
-                if (searching.query.trim() != query) return@update state
-                state.copy(
-                    navigation = searching.copy(
-                        isLoading = false,
-                        suggestions = results,
-                        noResults = results.isEmpty(),
-                    ),
-                )
+            val near = currentPosition()
+            val categories = NearbyCategories.forQueryAll(query)
+            val results = when {
+                categories.size > 1 -> geocoder.searchNearbyCategories(
+                    categories = categories,
+                    near = near,
+                    limit = GeocodingRepository.NEARBY_LIMIT,
+                ) { partial ->
+                    publishSearchResults(query, partial, final = false)
+                }
+                categories.size == 1 -> {
+                    val category = categories.first()
+                    geocoder.searchNearby(
+                        query = category.searchQuery,
+                        osmTag = category.osmTag,
+                        near = near,
+                        limit = GeocodingRepository.NEARBY_LIMIT,
+                        useTagQuery = category.useTagQuery,
+                    ) { partial ->
+                        publishSearchResults(query, partial, final = false)
+                    }
+                }
+                else -> geocoder.search(query, near = near)
             }
+            publishSearchResults(query, results, final = true)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -686,6 +966,29 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             }
+        }
+    }
+
+    /** Publishes search suggestions only while [query] is still the text in the search bar. */
+    private fun publishSearchResults(query: String, results: List<PlaceSuggestion>, final: Boolean) {
+        _uiState.update { state ->
+            val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
+            if (searching.query.trim() != query) return@update state
+            state.copy(
+                navigation = searching.copy(
+                    isLoading = !final,
+                    suggestions = results,
+                    noResults = final && results.isEmpty(),
+                    errorMessage = null,
+                ),
+                searchResultsFrameSeq = if (
+                    searching.showResultsOnMap && results.isNotEmpty() && results != searching.suggestions
+                ) {
+                    state.searchResultsFrameSeq + 1
+                } else {
+                    state.searchResultsFrameSeq
+                },
+            )
         }
     }
 
@@ -709,48 +1012,102 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     // region Routing & Turn-by-Turn guidance
 
-    /** Long-press on the map in Explore: immediately plan a route and reverse-geocode the label. */
+    /** Long-press on the map in Explore: drop a pin, show its info card and reverse-geocode it. */
     fun onMapLongPress(location: GeoPoint) {
         if (_uiState.value.navigation !is NavigationUiState.Explore) return
         val coordsSubtitle = String.format(Locale.US, "%.5f, %.5f", location.lat, location.lon)
-        val placeholder = PlaceSuggestion(
-            id = "pin-${location.lat}-${location.lon}",
-            title = "Posizione selezionata",
-            subtitle = coordsSubtitle,
+        val placeholder = PoiSelection(
+            name = "Posizione selezionata",
+            categoryLabel = coordsSubtitle,
+            iconId = DEFAULT_POI_ICON_ID,
             location = location,
-            distanceMeters = currentPosition().distanceTo(location),
         )
-        selectDestination(placeholder, persistRecent = false)
+        focusPoi(placeholder)
 
         reverseGeocodeJob?.cancel()
         reverseGeocodeJob = viewModelScope.launch {
-            val resolved = runCatching { geocoder.reverse(location) }.getOrNull() ?: return@launch
+            val resolved = try {
+                geocoder.reverse(location)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
             val named = placeholder.copy(
-                title = resolved.title.ifBlank { placeholder.title },
-                subtitle = resolved.subtitle.ifBlank { placeholder.subtitle },
+                name = resolved.title.ifBlank { placeholder.name },
+                categoryLabel = resolved.subtitle.ifBlank { placeholder.categoryLabel },
+                osmRef = resolved.id.takeIf { OSM_REF_PATTERN.matches(it) },
             )
-            _uiState.update { state ->
-                when (val nav = state.navigation) {
-                    is NavigationUiState.RoutePreview -> if (nav.destination.id == placeholder.id) {
-                        state.copy(
-                            navigation = nav.copy(
-                                destination = named,
-                                route = nav.route?.copy(destinationName = named.title),
-                            ),
-                        )
-                    } else {
-                        state
-                    }
-                    is NavigationUiState.Navigating -> if (nav.destination.id == placeholder.id) {
-                        state.copy(navigation = nav.copy(destination = named))
-                    } else {
-                        state
-                    }
-                    else -> state
+            val replaced = _uiState.value.selectedPoi?.location == location &&
+                _uiState.value.selectedPoi?.name == placeholder.name
+            if (replaced) {
+                _uiState.update { it.copy(selectedPoi = named) }
+                if (previewReturnPoi?.first?.location == location) {
+                    previewReturnPoi = named to previewReturnPoi?.second
                 }
             }
         }
     }
+
+    /**
+     * Picks a suggestion from the search dropdown (typed text, category chip or voice result):
+     * closes the search, moves the map onto the place and shows its info card. The route is
+     * computed only after tapping "Indicazioni" on the card.
+     */
+    fun selectSearchSuggestion(suggestion: PlaceSuggestion) {
+        val searching = _uiState.value.navigation as? NavigationUiState.Searching
+        val pickerKind = searching?.savedPlacePickerKind
+        if (pickerKind != null) {
+            categorySearchJob?.cancel()
+            queryFlow.value = ""
+            val place = SavedPlace(
+                id = suggestion.id,
+                title = suggestion.title,
+                subtitle = suggestion.subtitle,
+                location = suggestion.location,
+                kind = pickerKind,
+                iconId = if (pickerKind == SavedPlaceKind.HOME) "poi_place" else "poi_bank",
+            )
+            val updated = listOf(place) + _uiState.value.savedPlaces.filterNot { it.kind == pickerKind }
+            _uiState.update {
+                it.copy(savedPlaces = updated, navigation = NavigationUiState.Explore)
+            }
+            viewModelScope.launch {
+                settingsRepository.update { it.copy(savedPlaces = updated) }
+            }
+            return
+        }
+        if (searching?.addStopMode == true) {
+            addWaypoint(suggestion)
+            return
+        }
+        categorySearchJob?.cancel()
+        val keepMapPins = searching != null && searching.suggestions.size > 1
+        if (!keepMapPins) {
+            queryFlow.value = ""
+        }
+        if (keepMapPins) {
+            _uiState.update { state ->
+                val cur = state.navigation as? NavigationUiState.Searching ?: return@update state
+                state.copy(navigation = cur.copy(showResultsOnMap = true, openKeyboard = false))
+            }
+        }
+        focusPoi(
+            PoiSelection(
+                name = suggestion.title,
+                categoryLabel = suggestion.subtitle.ifBlank { "Luogo" },
+                iconId = searching?.let(::searchIconFor) ?: DEFAULT_POI_ICON_ID,
+                location = suggestion.location,
+                osmRef = suggestion.id.takeIf { OSM_REF_PATTERN.matches(it) },
+            ),
+            returnToExplore = !keepMapPins,
+        )
+    }
+
+    private fun searchIconFor(searching: NavigationUiState.Searching): String =
+        searching.activeCategory?.iconId
+            ?: NearbyCategories.forQuery(searching.query)?.iconId
+            ?: DEFAULT_POI_ICON_ID
 
     fun selectDestination(destination: PlaceSuggestion, persistRecent: Boolean = true) {
         val current = _uiState.value.navigation
@@ -759,16 +1116,20 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         clearPoiSelection()
+        previewReturnPoi = null
         categorySearchJob?.cancel()
         rerouteJob?.cancel()
         rerouteJob = null
         navigationEngine = null
         queryFlow.value = ""
         previewSnapshot = null
+        pendingCameraFlight = true
+        cancelCameraSwitch()
         if (persistRecent) saveRecentDestination(destination)
 
         val start = currentVehiclePoint()
         if (start == null) {
+            pendingCameraFlight = false
             _uiState.update {
                 it.copy(
                     navigation = NavigationUiState.RoutePreview(
@@ -814,11 +1175,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             setPreviewError(destination, TransitRouteProvider.NO_STOPS_MESSAGE, stops, mode)
             return
         }
+        val preserveOverview = (_uiState.value.navigation as? NavigationUiState.RoutePreview)
+            ?.isOverviewMode == true && !pendingCameraFlight
         val loading = NavigationUiState.RoutePreview(
             destination = destination,
             stops = stops,
             mode = mode,
             isLoading = true,
+            isOverviewMode = preserveOverview,
         )
         previewSnapshot = loading
         _uiState.update { state -> state.copy(navigation = loading) }
@@ -829,6 +1193,11 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 val activeDest = (_uiState.value.navigation as? NavigationUiState.RoutePreview)
                     ?.destination ?: destination
                 val namedRoutes = routes.map { it.copy(destinationName = activeDest.title) }
+                val isNewSearch = pendingCameraFlight
+                pendingCameraFlight = false
+                // With the animation OFF a new search shows the standard route overview framing.
+                val overview = (!isNewSearch && preserveOverview) ||
+                    (isNewSearch && !_uiState.value.cameraSwitchAnimation)
                 val preview = NavigationUiState.RoutePreview(
                     destination = activeDest,
                     stops = stops,
@@ -837,6 +1206,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     selectedRouteIndex = 0,
                     mode = mode,
                     isLoading = false,
+                    isOverviewMode = overview,
                 )
                 previewSnapshot = preview
                 val version = ++routeVersionCounter
@@ -845,6 +1215,19 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                         navigation = preview,
                         routeOverlay = preview.toOverlay(version),
                     )
+                }
+                if (isNewSearch) {
+                    val state = _uiState.value
+                    val plan = CameraSwitchAnimator.buildSearchPlan(
+                        vehicle = state.vehicle,
+                        fallbackCenter = start,
+                        currentCamera = currentCameraPose(),
+                        destination = activeDest.location,
+                        enabled = state.cameraSwitchAnimation,
+                    )
+                    emitCameraSwitch(plan)
+                } else if (overview) {
+                    emitCameraSwitch(CameraSwitchAnimator.buildOverviewPlan(currentCameraPose()))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -876,6 +1259,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         destination: PlaceSuggestion,
         stops: List<PlaceSuggestion>,
         mode: TravelMode,
+        startBearingDeg: Double? = null,
     ): List<RouteResult> {
         val state = _uiState.value
         if (mode == TravelMode.CAR && (state.avoidTolls || state.avoidMotorways)) {
@@ -886,6 +1270,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 waypoints = stops.map { it.location },
                 avoidTolls = state.avoidTolls,
                 avoidMotorways = state.avoidMotorways,
+                startBearingDeg = startBearingDeg,
             )
         }
         return providerFor(mode).routes(
@@ -894,6 +1279,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             destinationName = destination.title,
             waypoints = stops.map { it.location },
             mode = mode,
+            startBearingDeg = startBearingDeg,
         )
     }
 
@@ -907,9 +1293,13 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             destination = destination.location,
             routeVersion = version,
             alternatives = routeOptions
-                .filterIndexed { index, _ -> index != selectedRouteIndex }
-                .map { it.coordinates }
-                .filter { it.size >= 2 },
+                .mapIndexedNotNull { index, option ->
+                    if (index == selectedRouteIndex || option.coordinates.size < 2) {
+                        null
+                    } else {
+                        AlternativeRouteOverlay(routeIndex = index, points = option.coordinates)
+                    }
+                },
         )
     }
 
@@ -935,6 +1325,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         val preview = _uiState.value.navigation as? NavigationUiState.RoutePreview ?: return
         if (preview.isLoading || preview.mode == TravelMode.TRANSIT) return
         previewSnapshot = preview
+        navigatingSnapshot = null
         categorySearchJob?.cancel()
         queryFlow.value = ""
         _uiState.update {
@@ -946,10 +1337,51 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Adds [stop] to the current preview (from add-stop search) and recomputes the route. */
+    /** Opens search to add a stop / POI along the active route without ending guidance. */
+    fun openNavigationStopSearch() {
+        val nav = _uiState.value.navigation as? NavigationUiState.Navigating ?: return
+        if (_uiState.value.travelMode == TravelMode.TRANSIT) return
+        navigatingSnapshot = nav
+        previewSnapshot = null
+        categorySearchJob?.cancel()
+        queryFlow.value = ""
+        _uiState.update {
+            it.copy(
+                navigation = NavigationUiState.Searching(
+                    addStopMode = true,
+                    addStopDuringNavigation = true,
+                    openKeyboard = true,
+                ),
+            )
+        }
+    }
+
+    /** Adds [stop] to the current preview or active route and recomputes. */
     private fun addWaypoint(stop: PlaceSuggestion) {
         categorySearchJob?.cancel()
         queryFlow.value = ""
+        val navSnap = navigatingSnapshot
+        if (navSnap != null) {
+            navigatingSnapshot = null
+            val passedCount = navigationEngine?.passedWaypointCount ?: 0
+            val updatedStops = mergeNavigationStops(
+                existingStops = navSnap.stops,
+                passedWaypointCount = passedCount,
+                newStop = stop,
+                destinationId = navSnap.destination.id,
+            )
+            val start = currentVehiclePoint() ?: navSnap.route.coordinates.first()
+            _uiState.update {
+                it.copy(
+                    navigation = navSnap.copy(stops = updatedStops, isRerouting = true),
+                    selectedPoi = null,
+                    poiDetails = null,
+                )
+            }
+            triggerReroute(start, navSnap.destination, updatedStops, dropPassedWaypoints = false)
+            mapController.recenter()
+            return
+        }
         val snapshot = previewSnapshot
         if (snapshot == null) {
             closeSearch()
@@ -963,6 +1395,17 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         requestRoutes(start, snapshot.destination, stops, snapshot.mode)
+    }
+
+    private fun routeLookaheadPoint(route: RouteResult, fallback: GeoPoint): GeoPoint {
+        val coords = route.coordinates
+        if (coords.size < 2) return fallback
+        var accumulated = 0.0
+        for (i in 1 until coords.size) {
+            accumulated += coords[i - 1].distanceTo(coords[i])
+            if (accumulated >= ALONG_ROUTE_LOOKAHEAD_METERS) return coords[i]
+        }
+        return coords[coords.size / 2]
     }
 
     /** Removes an intermediate stop from the preview and recomputes the route. */
@@ -989,6 +1432,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = false,
             errorMessage = message,
             mode = mode,
+            isOverviewMode = current?.isOverviewMode == true,
         )
         previewSnapshot = preview
         _uiState.update { state -> state.copy(navigation = preview) }
@@ -1011,10 +1455,13 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         rerouteJob?.cancel()
         rerouteJob = null
         previewSnapshot = null
+        previewReturnPoi = null
 
         val engine = NavigationEngine(route)
         navigationEngine = engine
+        rerouteAnnouncedForEpisode = false
         voiceGuidance.resetForNewRoute()
+        fetchSpeedLimitsFor(route)
 
         mockTracker()?.let { tracker ->
             tracker.setRoute(
@@ -1030,9 +1477,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         val initialStep = initialManeuverStep(route)
         val followingStep = route.steps.getOrNull(initialStep.index + 1)
-        val initialLanes = initialStep.lanes.ifEmpty {
-            route.steps.getOrNull(initialStep.index - 1)?.lanes.orEmpty()
-        }.takeIf { it.size >= 2 }.orEmpty()
+        val initialLanes = initialStep.lanes.takeIf { it.size >= 2 }.orEmpty()
         val version = ++routeVersionCounter
 
         _uiState.update { state ->
@@ -1061,11 +1506,40 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         mapController.setNavigationLock(true)
-        mapController.recenter()
+        val state = _uiState.value
+        val vehicle = state.vehicle
+        val startPoint = vehicle?.let { GeoPoint(it.lat, it.lon) } ?: route.coordinates.first()
+        val distanceMeters = startPoint.distanceTo(preview.destination.location)
+        if (state.cameraSwitchAnimation && vehicle != null &&
+            distanceMeters >= CameraSwitchAnimator.FAR_THRESHOLD_METERS
+        ) {
+            // Compact return animation: MapPanel recenters on the vehicle when it completes.
+            val plan =             CameraSwitchAnimator.buildReturnPlan(
+                currentCamera = currentCameraPose(),
+                vehicle = vehicle,
+                drivingCamera = mapController.followPoseFor(vehicle),
+                distanceMeters = distanceMeters,
+            )
+            emitCameraSwitch(plan)
+        } else if (vehicle != null) {
+            // Animation OFF (or short distance): cut straight to the 3D driving view.
+            val driving = mapController.followPoseFor(vehicle)
+            mapController.syncCamera(
+                lat = vehicle.lat,
+                lon = vehicle.lon,
+                zoom = driving.zoom,
+                bearingDeg = driving.bearingDeg,
+                pitchDeg = driving.pitchDeg,
+            )
+            mapController.recenter()
+        } else {
+            mapController.recenter()
+        }
     }
 
     /** "ANNULLA" / "X" / "FINE": stops guidance, silences TTS and returns to Explore. */
     fun exitNavigation() {
+        if (reopenPreviewSourcePoi()) return
         endNavigation(resumeLoop = true)
         mapController.recenter()
     }
@@ -1080,7 +1554,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         poiDetailsJob?.cancel()
         poiDetailsJob = null
         previewSnapshot = null
+        navigatingSnapshot = null
+        pendingCameraFlight = false
+        cancelCameraSwitch()
+        speedLimitJob?.cancel()
+        speedLimitJob = null
+        activeSpeedLimits = emptyList()
         navigationEngine = null
+        rerouteAnnouncedForEpisode = false
         voiceGuidance.stop()
         mapController.setNavigationLock(false)
 
@@ -1101,6 +1582,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 routeOverlay = if (state.isMockMode) loopOverlay else null,
                 selectedPoi = null,
                 poiDetails = null,
+                speedLimitKmh = null,
             )
         }
     }
@@ -1109,10 +1591,24 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         start: GeoPoint,
         destination: PlaceSuggestion,
         stops: List<PlaceSuggestion> = emptyList(),
+        dropPassedWaypoints: Boolean = true,
     ) {
         rerouteJob?.cancel()
-        val remainingStops = stops.filter { start.distanceTo(it.location) > STOP_PASSED_METERS }
-        voiceGuidance.announceReroute()
+        val remainingStops = if (dropPassedWaypoints) {
+            val passedCount = navigationEngine?.passedWaypointCount ?: 0
+            stops.drop(passedCount).filterIndexed { index, stop ->
+                index > 0 || start.distanceTo(stop.location) > STOP_PASSED_METERS
+            }
+        } else {
+            stops
+        }
+        if (!rerouteAnnouncedForEpisode) {
+            rerouteAnnouncedForEpisode = true
+            voiceGuidance.announceReroute()
+        }
+        val heading = _uiState.value.vehicle
+            ?.takeIf { it.speedKmh >= MIN_REROUTE_BEARING_SPEED_KMH }
+            ?.bearing?.toDouble()
         _uiState.update { state ->
             val nav = state.navigation as? NavigationUiState.Navigating ?: return@update state
             if (nav.destination.id != destination.id) return@update state
@@ -1122,14 +1618,16 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         job = viewModelScope.launch {
             try {
                 val mode = _uiState.value.travelMode
-                val newRoute = computeRoutes(start, destination, remainingStops, mode).first()
+                val newRoute = computeRoutes(start, destination, remainingStops, mode, heading).first()
                 val nav = _uiState.value.navigation as? NavigationUiState.Navigating ?: return@launch
                 if (nav.destination.id != destination.id) return@launch
                 val engine = navigationEngine ?: return@launch
 
                 val now = SystemClock.elapsedRealtime()
                 engine.replaceRoute(newRoute, now)
+                rerouteAnnouncedForEpisode = false
                 voiceGuidance.resetForNewRoute()
+                fetchSpeedLimitsFor(newRoute)
 
                 if (simulationOnSearchedRoute) {
                     mockTracker()?.setRoute(
@@ -1195,45 +1693,99 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         mapController.onLocation(fix)
 
         val engine = navigationEngine
-        val nav = _uiState.value.navigation as? NavigationUiState.Navigating
-        if (engine == null || nav == null) {
+        val liveNav = (_uiState.value.navigation as? NavigationUiState.Navigating) ?: navigatingSnapshot
+        if (engine == null || liveNav == null) {
             _uiState.update { it.copy(vehicle = fix, stats = stats) }
             return
         }
+        val showingNav = _uiState.value.navigation is NavigationUiState.Navigating
 
         val now = SystemClock.elapsedRealtime()
         val update = engine.onLocationUpdate(fix, now)
         voiceGuidance.onNavigationUpdate(update, fix.speedKmh)
 
-        if (update.backOnRoute && rerouteJob?.isActive == true) {
-            rerouteJob?.cancel()
-            rerouteJob = null
+        if (update.backOnRoute) {
+            rerouteAnnouncedForEpisode = false
+            if (rerouteJob?.isActive == true) {
+                rerouteJob?.cancel()
+                rerouteJob = null
+            }
         }
 
         if (update.arrived) {
             rerouteJob?.cancel()
             rerouteJob = null
+            speedLimitJob?.cancel()
+            speedLimitJob = null
+            activeSpeedLimits = emptyList()
             navigationEngine = null
+            navigatingSnapshot = null
+            rerouteAnnouncedForEpisode = false
+            val sideHint = ItalianManeuverFormatter.formatArrivalSide(update.currentStep.maneuverModifier)
             _uiState.update { state ->
                 state.copy(
                     vehicle = fix,
                     stats = stats,
-                    navigation = NavigationUiState.Arrived(destination = nav.destination),
+                    navigation = NavigationUiState.Arrived(
+                        destination = liveNav.destination,
+                        arrivalSideHint = sideHint,
+                    ),
                     routeOverlay = null,
+                    speedLimitKmh = null,
+                    selectedPoi = null,
+                    poiDetails = null,
                 )
             }
+            if (!hostStarted) refreshTracking()
             return
         }
 
-        _uiState.update { it.copy(vehicle = fix, stats = stats) }
-        applyNavigationUpdate(
-            nav = nav.copy(isRerouting = if (update.backOnRoute) false else nav.isRerouting),
-            update = update,
-            routeVersion = _uiState.value.routeOverlay?.routeVersion ?: routeVersionCounter,
+        val currentLimit = SpeedLimitRepository.limitAt(activeSpeedLimits, update.alongMeters)
+        val routeVersion = _uiState.value.routeOverlay?.routeVersion ?: routeVersionCounter
+        val showNext = update.nextStep != null &&
+            (update.distanceBetweenCurrentAndNextStepMeters ?: Double.MAX_VALUE) < NEXT_HINT_THRESHOLD_METERS
+        val updatedNav = liveNav.copy(
+            currentStep = update.currentStep,
+            nextStep = update.nextStep,
+            showNextHint = showNext,
+            lanes = update.lanes,
+            distanceToNextManeuverMeters = update.distanceToNextManeuverMeters,
+            remainingDistanceMeters = update.remainingDistanceMeters,
+            remainingDurationSeconds = update.remainingDurationSeconds,
+            isRerouting = if (update.backOnRoute) false else liveNav.isRerouting,
         )
-
-        if (update.rerouteRequired) {
-            triggerReroute(GeoPoint(fix.lat, fix.lon), nav.destination, nav.stops)
+        val updatedOverlay = RouteOverlay(
+            points = update.remainingRouteCoordinates,
+            passedTail = update.passedTailCoordinates,
+            mode = RouteOverlayMode.ACTIVE,
+            destination = liveNav.destination.location,
+            routeVersion = routeVersion,
+        )
+        if (showingNav) {
+            _uiState.update { state ->
+                state.copy(
+                    vehicle = fix,
+                    stats = stats,
+                    speedLimitKmh = currentLimit,
+                    navigation = updatedNav,
+                    routeOverlay = updatedOverlay,
+                )
+            }
+            if (update.rerouteRequired) {
+                triggerReroute(GeoPoint(fix.lat, fix.lon), liveNav.destination, liveNav.stops)
+            }
+        } else {
+            // Keep guidance, route overlay and notification alive while searching for a stop.
+            navigatingSnapshot = updatedNav
+            _uiState.update { state ->
+                state.copy(
+                    vehicle = fix,
+                    stats = stats,
+                    speedLimitKmh = currentLimit,
+                    routeOverlay = updatedOverlay,
+                )
+            }
+            publishNavigationStatus(_uiState.value)
         }
     }
 
@@ -1284,6 +1836,21 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         return if (steps.size > 1 && steps.first().maneuverType == "depart") steps[1] else steps.first()
+    }
+
+    private fun currentCameraPose(): CameraPose = mapController.camera.value.let {
+        CameraPose(it.lat, it.lon, it.zoom, it.pitchDeg, it.bearingDeg)
+    }
+
+    private fun emitCameraSwitch(plan: CameraSwitchPlan) {
+        val request = CameraSwitchRequest(++cameraSwitchSeq, plan)
+        _uiState.update { it.copy(cameraSwitch = request) }
+    }
+
+    private fun cancelCameraSwitch() {
+        if (_uiState.value.cameraSwitch != null) {
+            _uiState.update { it.copy(cameraSwitch = null) }
+        }
     }
 
     private fun currentVehiclePoint(): GeoPoint? =
@@ -1343,10 +1910,19 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         mapController.setDeviceHeading(heading)
     }
 
+    private data class PublishedStatusKey(
+        val destinationTitle: String,
+        val instruction: String,
+        val distanceText: String,
+        val remainingDistanceBucket: Int,
+        val remainingMinutes: Int,
+    )
+
     /** Mirrors active guidance into the foreground service notification and home widget. */
     private fun publishNavigationStatus(state: DriveUiState) {
-        val nav = state.navigation as? NavigationUiState.Navigating
+        val nav = (state.navigation as? NavigationUiState.Navigating) ?: navigatingSnapshot
         if (nav == null) {
+            lastPublishedStatusKey = null
             NavigationStatusBus.active.value = null
             if (navigationServiceStarted) {
                 navigationServiceStarted = false
@@ -1354,29 +1930,76 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        NavigationStatusBus.active.value = ActiveNavigation(
+        val instruction = ItalianManeuverFormatter.formatBannerInstruction(nav.currentStep)
+        val distanceText = ItalianManeuverFormatter.formatBannerDistance(nav.distanceToNextManeuverMeters)
+        val key = PublishedStatusKey(
             destinationTitle = nav.destination.title,
-            instruction = ItalianManeuverFormatter.formatBannerInstruction(nav.currentStep),
-            distanceText = ItalianManeuverFormatter.formatBannerDistance(nav.distanceToNextManeuverMeters),
-            remainingDistanceMeters = nav.remainingDistanceMeters,
-            remainingDurationSeconds = nav.remainingDurationSeconds,
+            instruction = instruction,
+            distanceText = distanceText,
+            remainingDistanceBucket = (nav.remainingDistanceMeters / 50.0).roundToInt(),
+            remainingMinutes = (nav.remainingDurationSeconds / 60.0).roundToInt(),
         )
+        if (key != lastPublishedStatusKey) {
+            lastPublishedStatusKey = key
+            NavigationStatusBus.active.value = ActiveNavigation(
+                destinationTitle = nav.destination.title,
+                instruction = instruction,
+                distanceText = distanceText,
+                remainingDistanceMeters = nav.remainingDistanceMeters,
+                remainingDurationSeconds = nav.remainingDurationSeconds,
+            )
+        }
         if (!navigationServiceStarted) {
-            navigationServiceStarted = true
-            runCatching { ContextCompat.startForegroundService(getApplication(), android.content.Intent(getApplication(), NavigationService::class.java)) }
+            if (NavigationService.hasLocationPermission(getApplication())) {
+                navigationServiceStarted = true
+                NavigationService.start(getApplication())
+            }
+        }
+    }
+
+    private fun fetchSpeedLimitsFor(route: RouteResult) {
+        speedLimitJob?.cancel()
+        speedLimitJob = null
+        activeSpeedLimits = emptyList()
+        _uiState.update { it.copy(speedLimitKmh = null) }
+        if (_uiState.value.travelMode != TravelMode.CAR) return
+        speedLimitJob = viewModelScope.launch {
+            val segments = try {
+                speedLimitRepository.fetchForRoute(route.coordinates)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (navigationEngine?.activeRoute === route) {
+                activeSpeedLimits = segments
+            }
         }
     }
 
     private fun resetSession() {
         rerouteJob?.cancel()
         rerouteJob = null
+        speedLimitJob?.cancel()
+        speedLimitJob = null
+        activeSpeedLimits = emptyList()
         navigationEngine = null
+        rerouteAnnouncedForEpisode = false
         voiceGuidance.stop()
         tripTracker.reset()
         mapController.reset()
         previewSnapshot = null
+        navigatingSnapshot = null
+        pendingCameraFlight = false
+        cancelCameraSwitch()
         _uiState.update {
-            it.copy(vehicle = null, stats = TripStats(), selectedPoi = null, poiDetails = null)
+            it.copy(
+                vehicle = null,
+                stats = TripStats(),
+                selectedPoi = null,
+                poiDetails = null,
+                speedLimitKmh = null,
+            )
         }
     }
 
@@ -1396,11 +2019,36 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             .toMap()
     }
 
-    private companion object {
-        const val AUTO_THEME_CHECK_MILLIS = 60_000L
-        const val SEARCH_DEBOUNCE_MILLIS = 350L
-        const val NEXT_HINT_THRESHOLD_METERS = 250.0
-        const val MAX_RECENTS = 5
-        const val STOP_PASSED_METERS = 80.0
+    internal companion object {
+        private const val AUTO_THEME_CHECK_MILLIS = 60_000L
+        private const val SEARCH_DEBOUNCE_MILLIS = 350L
+
+        /** Longer pause while searches go to Nominatim, which does not allow live autocomplete. */
+        private const val BACKUP_SEARCH_DEBOUNCE_MILLIS = 900L
+
+        /** Photon/Nominatim place ids that point at an OSM element (`N123`, `W45`, `R6`). */
+        private val OSM_REF_PATTERN = Regex("[NWR]\\d+")
+        private const val NEXT_HINT_THRESHOLD_METERS = 250.0
+        private const val MAX_RECENTS = 5
+        private const val STOP_PASSED_METERS = 80.0
+        private const val MIN_REROUTE_BEARING_SPEED_KMH = 5f
+        private const val SAVED_MATCH_METERS = 25.0
+        private const val ALONG_ROUTE_LOOKAHEAD_METERS = 2_000.0
+        private const val DEFAULT_POI_ICON_ID = "poi_place"
+
+        /**
+         * Drops already-passed intermediate stops and prepends [newStop] unless it duplicates
+         * the destination or an active stop still ahead.
+         */
+        internal fun mergeNavigationStops(
+            existingStops: List<PlaceSuggestion>,
+            passedWaypointCount: Int,
+            newStop: PlaceSuggestion,
+            destinationId: String,
+        ): List<PlaceSuggestion> {
+            val activeStops = existingStops.drop(passedWaypointCount.coerceAtLeast(0))
+            val duplicate = newStop.id == destinationId || activeStops.any { it.id == newStop.id }
+            return if (duplicate) activeStops else listOf(newStop) + activeStops
+        }
     }
 }

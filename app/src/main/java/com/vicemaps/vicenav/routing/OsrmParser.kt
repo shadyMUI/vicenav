@@ -111,8 +111,9 @@ object OsrmParser {
             }
             cursorIndex = startIndex
 
+            // OSRM attaches a maneuver's lane guidance to the first intersection of that step.
             val lanes = step.intersections
-                .lastOrNull { it.lanes.isNotEmpty() }
+                .firstOrNull()
                 ?.lanes
                 ?.mapNotNull { lane ->
                     val indications = lane.indications.map { it.trim() }.filter { it.isNotEmpty() }
@@ -132,6 +133,8 @@ object OsrmParser {
                 roundaboutExit = step.maneuver?.exit,
                 lanes = lanes,
                 geometryStartIndex = startIndex,
+                exitCode = step.exits.orEmpty().trim(),
+                destinationSign = step.destinations.orEmpty().trim(),
             )
         }
     }
@@ -184,6 +187,8 @@ internal data class OsrmStep(
     val duration: Double = 0.0,
     val name: String? = null,
     val ref: String? = null,
+    val exits: String? = null,
+    val destinations: String? = null,
     val maneuver: OsrmManeuver? = null,
     val intersections: List<OsrmIntersection> = emptyList(),
 )

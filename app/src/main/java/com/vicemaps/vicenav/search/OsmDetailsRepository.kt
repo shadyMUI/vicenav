@@ -10,19 +10,17 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import java.util.Locale
 
 /**
  * Fetches contact and opening-hours tags for a tapped POI from OpenStreetMap.
  *
  * The vector tiles used by the map do not carry contact tags, so the POI coordinate is first
- * reverse-geocoded with Photon to find the OSM element, then its tags are read from the public
+ * matched with the geocoder (Photon, or Nominatim when Photon is down) to find the OSM element, then its tags are read from the public
  * OSM API (`/api/0.6/{type}/{id}.json`). Any failure or missing tag simply returns `null`.
  */
 class OsmDetailsRepository(
     private val client: OkHttpClient = ViceHttp.client,
-    private val photonSearchEndpoint: HttpUrl = "https://photon.komoot.io/api/".toHttpUrl(),
-    private val photonEndpoint: HttpUrl = "https://photon.komoot.io/reverse".toHttpUrl(),
+    private val geocoder: GeocodingRepository = GeocodingRepository(client),
     private val osmApiEndpoint: HttpUrl = "https://api.openstreetmap.org/api/0.6/".toHttpUrl(),
 ) {
     private val json = Json {
@@ -31,9 +29,10 @@ class OsmDetailsRepository(
         isLenient = true
     }
 
-    suspend fun detailsFor(location: GeoPoint, name: String? = null): PoiDetails? {
-        val match = findOsmMatch(location, name) ?: return null
-        val (type, id) = parseOsmRef(match.id) ?: return null
+    suspend fun detailsFor(location: GeoPoint, name: String? = null, osmRef: String? = null): PoiDetails? {
+        val (type, id) = osmRef?.let(::parseOsmRef)
+            ?: findOsmMatch(location, name)?.let { parseOsmRef(it.id) }
+            ?: return null
         val osmBody = client.getText(buildElementUrl(type, id))
         return withContext(Dispatchers.Default) {
             val tags = json.decodeFromString<OsmElementResponse>(osmBody)
@@ -54,28 +53,14 @@ class OsmDetailsRepository(
      */
     private suspend fun findOsmMatch(location: GeoPoint, name: String?): PlaceSuggestion? {
         if (!name.isNullOrBlank()) {
-            val searchBody = client.getText(buildSearchUrl(name, location))
-            val found = withContext(Dispatchers.Default) {
-                PhotonParser.parse(searchBody, near = location)
-            }
-            found.filter { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
+            geocoder.search(name, near = location, limit = 5)
+                .filter { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
                 .minByOrNull { it.location.distanceTo(location) }
                 ?.let { return it }
         }
-        val reverseBody = client.getText(buildReverseUrl(location))
-        val nearest = withContext(Dispatchers.Default) {
-            PhotonParser.parse(reverseBody, near = location).firstOrNull()
-        }
-        return nearest?.takeIf { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
+        return geocoder.reverse(location)
+            ?.takeIf { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
     }
-
-    internal fun buildSearchUrl(name: String, location: GeoPoint): HttpUrl =
-        photonSearchEndpoint.newBuilder()
-            .addQueryParameter("q", name)
-            .addQueryParameter("lat", String.format(Locale.US, "%.5f", location.lat))
-            .addQueryParameter("lon", String.format(Locale.US, "%.5f", location.lon))
-            .addQueryParameter("limit", "5")
-            .build()
 
     private fun Map<String, String>.value(vararg keys: String): String? =
         keys.firstNotNullOfOrNull { key -> this[key]?.trim()?.takeIf { it.isNotEmpty() } }
@@ -114,12 +99,6 @@ class OsmDetailsRepository(
         val id = placeId.drop(1).toLongOrNull() ?: return null
         return type to id
     }
-
-    internal fun buildReverseUrl(location: GeoPoint): HttpUrl =
-        photonEndpoint.newBuilder()
-            .addQueryParameter("lat", String.format(Locale.US, "%.6f", location.lat))
-            .addQueryParameter("lon", String.format(Locale.US, "%.6f", location.lon))
-            .build()
 
     internal fun buildElementUrl(type: String, id: Long): HttpUrl =
         osmApiEndpoint.newBuilder()

@@ -5,6 +5,7 @@ import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.time.Instant
 import kotlin.math.pow
 
 /**
@@ -68,11 +69,10 @@ object TransitousParser {
         if (coordinates.size < 2) return null
 
         val steps = ArrayList<RouteStep>()
-        val firstLeg = parsedLegs.first()
         steps += RouteStep(
             index = 0,
-            distanceMeters = firstLeg.distanceMeters(),
-            durationSeconds = firstLeg.leg.duration,
+            distanceMeters = 0.0,
+            durationSeconds = 0.0,
             roadName = "",
             roadRef = "",
             maneuverType = "depart",
@@ -104,6 +104,8 @@ object TransitousParser {
                 lanes = emptyList(),
                 geometryStartIndex = startIndices[i],
                 headsign = if (isWalk) "" else leg.headsign.orEmpty().trim(),
+                transitStopsCount = if (isWalk) 0 else leg.intermediateStops.size + 1,
+                transitAlightStop = if (isWalk) "" else leg.to?.name.orEmpty().trim(),
             )
         }
         steps += RouteStep(
@@ -123,6 +125,10 @@ object TransitousParser {
         val totalDistance = parsedLegs.sumOf { it.distanceMeters() }
         val totalDuration = itinerary.duration.takeIf { it > 0.0 }
             ?: parsedLegs.sumOf { it.leg.duration }
+        val arrivalEpochMillis = itinerary.endTime
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw -> runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull() }
 
         return RouteResult(
             coordinates = coordinates,
@@ -132,6 +138,7 @@ object TransitousParser {
             destinationName = destinationName,
             destinationLocation = destinationLocation ?: coordinates.last(),
             summary = transitLines.joinToString(" → "),
+            arrivalEpochMillis = arrivalEpochMillis,
         )
     }
 
@@ -243,6 +250,7 @@ internal data class TransitLeg(
     val routeLongName: String? = null,
     val displayName: String? = null,
     val tripShortName: String? = null,
+    val intermediateStops: List<TransitPlace> = emptyList(),
 )
 
 @Serializable

@@ -90,7 +90,7 @@ class GpsLocationTracker(context: Context) : LocationTracker {
             lon = location.longitude,
             speedKmh = speedKmh,
             bearing = bearing,
-            accuracy = if (location.hasAccuracy()) location.accuracy else 0f,
+            accuracy = if (location.hasAccuracy()) location.accuracy else UNKNOWN_ACCURACY_METERS,
             timestamp = location.time.takeIf { it > 0L } ?: System.currentTimeMillis(),
         )
     }
@@ -104,5 +104,6 @@ class GpsLocationTracker(context: Context) : LocationTracker {
     companion object {
         const val UPDATE_INTERVAL_MS = 1000L
         const val MIN_UPDATE_INTERVAL_MS = 500L
+        private const val UNKNOWN_ACCURACY_METERS = 999f
     }
 }

@@ -9,10 +9,11 @@ import org.junit.Test
 
 class OsmDetailsRepositoryTest {
     private val repository = OsmDetailsRepository(client = OkHttpClient())
+    private val geocoder = GeocodingRepository(client = OkHttpClient())
 
     @Test
     fun `reverse url requests photon reverse at the poi coordinates`() {
-        val url = repository.buildReverseUrl(GeoPoint(25.774602, -80.140762))
+        val url = geocoder.buildReverseUrl(GeoPoint(25.774602, -80.140762))
         assertEquals("photon.komoot.io", url.host)
         assertEquals("/reverse", url.encodedPath)
         assertEquals("25.774602", url.queryParameter("lat"))
@@ -21,7 +22,7 @@ class OsmDetailsRepositoryTest {
 
     @Test
     fun `search url biases photon by name around the poi coordinates`() {
-        val url = repository.buildSearchUrl("Publix", GeoPoint(25.7906, -80.1300))
+        val url = geocoder.buildUrl("Publix", GeoPoint(25.7906, -80.1300), limit = 5)
         assertEquals("photon.komoot.io", url.host)
         assertEquals("/api/", url.encodedPath)
         assertEquals("Publix", url.queryParameter("q"))

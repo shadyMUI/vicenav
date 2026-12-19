@@ -19,6 +19,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * Car routing through the public FOSSGIS Valhalla server, used when the user enables the
@@ -37,8 +38,16 @@ class ValhallaRouteProvider(
         waypoints: List<GeoPoint> = emptyList(),
         avoidTolls: Boolean = false,
         avoidMotorways: Boolean = false,
+        startBearingDeg: Double? = null,
     ): List<RouteResult> {
-        val payload = buildRequestJson(start, destination, waypoints, avoidTolls, avoidMotorways)
+        val payload = buildRequestJson(
+            start = start,
+            destination = destination,
+            waypoints = waypoints,
+            avoidTolls = avoidTolls,
+            avoidMotorways = avoidMotorways,
+            startBearingDeg = startBearingDeg,
+        )
         val url = baseUrl.newBuilder().addPathSegment("route").build()
         val body = try {
             client.postJson(url, payload)
@@ -67,18 +76,24 @@ class ValhallaRouteProvider(
         waypoints: List<GeoPoint> = emptyList(),
         avoidTolls: Boolean = false,
         avoidMotorways: Boolean = false,
+        startBearingDeg: Double? = null,
     ): String {
         val points = buildList {
             add(start)
             addAll(waypoints)
             add(destination)
         }
+        val heading = startBearingDeg?.takeIf { it.isFinite() }?.let(::normalizeBearing)
         val root = buildJsonObject {
             putJsonArray("locations") {
-                points.forEach { point ->
+                points.forEachIndexed { index, point ->
                     addJsonObject {
                         put("lat", point.lat)
                         put("lon", point.lon)
+                        if (index == 0 && heading != null) {
+                            put("heading", heading)
+                            put("heading_tolerance", START_BEARING_TOLERANCE_DEG)
+                        }
                     }
                 }
             }
@@ -95,6 +110,13 @@ class ValhallaRouteProvider(
             }
         }
         return root.toString()
+    }
+
+    private companion object {
+        const val START_BEARING_TOLERANCE_DEG = 45
+
+        fun normalizeBearing(deg: Double): Int =
+            (((deg % 360.0) + 360.0) % 360.0).roundToInt() % 360
     }
 }
 
@@ -147,6 +169,17 @@ object ValhallaParser {
                 val startIndex = (baseOffset + maneuver.begin_shape_index)
                     .coerceIn(0, (coordinates.size - 1).coerceAtLeast(0))
                 val location = coordinates.getOrNull(startIndex) ?: coordinates.lastOrNull() ?: continue
+                val exitCode = maneuver.sign?.exit_number_elements
+                    ?.firstNotNullOfOrNull { it.text.trim().takeIf(String::isNotEmpty) }
+                    .orEmpty()
+                val destinationSign = maneuver.sign?.let { sign ->
+                    (sign.exit_branch_elements + sign.exit_toward_elements)
+                        .map { it.text.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .take(2)
+                        .joinToString(" • ")
+                }.orEmpty()
                 steps.add(
                     RouteStep(
                         index = steps.size,
@@ -160,6 +193,8 @@ object ValhallaParser {
                         roundaboutExit = if (maneuver.type == 26) maneuver.roundabout_exit_count else null,
                         lanes = emptyList(),
                         geometryStartIndex = startIndex,
+                        exitCode = exitCode,
+                        destinationSign = destinationSign,
                     ),
                 )
             }
@@ -183,7 +218,9 @@ object ValhallaParser {
         1 -> "depart" to null
         2 -> "depart" to "slight right"
         3 -> "depart" to "slight left"
-        4, 5, 6 -> (if (isLastLeg) "arrive" else "waypoint") to null
+        4 -> (if (isLastLeg) "arrive" else "waypoint") to null
+        5 -> (if (isLastLeg) "arrive" else "waypoint") to "right"
+        6 -> (if (isLastLeg) "arrive" else "waypoint") to "left"
         7, 8 -> "continue" to null
         9 -> "turn" to "slight right"
         10 -> "turn" to "right"
@@ -192,12 +229,12 @@ object ValhallaParser {
         14 -> "turn" to "sharp left"
         15 -> "turn" to "left"
         16 -> "turn" to "slight left"
-        17 -> "continue" to null
-        18 -> "off ramp" to "right"
-        19 -> "off ramp" to "left"
-        20 -> "fork" to "right"
-        21 -> "fork" to "left"
-        22 -> "continue" to null
+        17 -> "continue" to "straight"
+        18 -> "on ramp" to "right"
+        19 -> "on ramp" to "left"
+        20 -> "off ramp" to "right"
+        21 -> "off ramp" to "left"
+        22 -> "continue" to "straight"
         23 -> "fork" to "slight right"
         24 -> "fork" to "slight left"
         25 -> "merge" to null
@@ -205,6 +242,8 @@ object ValhallaParser {
         27 -> "exit roundabout" to null
         28 -> "ferry" to null
         29 -> "ferry" to null
+        37 -> "merge" to "right"
+        38 -> "merge" to "left"
         else -> "continue" to null
     }
 
@@ -286,4 +325,17 @@ internal data class ValhallaManeuver(
     val begin_shape_index: Int = 0,
     val end_shape_index: Int = 0,
     val roundabout_exit_count: Int? = null,
+    val sign: ValhallaSign? = null,
+)
+
+@Serializable
+internal data class ValhallaSign(
+    val exit_number_elements: List<ValhallaSignElement> = emptyList(),
+    val exit_branch_elements: List<ValhallaSignElement> = emptyList(),
+    val exit_toward_elements: List<ValhallaSignElement> = emptyList(),
+)
+
+@Serializable
+internal data class ValhallaSignElement(
+    val text: String = "",
 )

@@ -1,8 +1,11 @@
 package com.vicemaps.vicenav.ui.components
 
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val etaClockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -31,6 +34,25 @@ fun formatTravelTime(seconds: Double): String {
 fun formatArrivalClock(remainingSeconds: Double): String {
     val arrival = LocalTime.now().plusSeconds(remainingSeconds.toLong().coerceAtLeast(60L))
     return arrival.format(etaClockFormatter)
+}
+
+/** Real scheduled arrival clock ("17:42") formatted from an epoch timestamp in local timezone. */
+fun formatEpochClock(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis)
+        .atZone(ZoneId.systemDefault())
+        .toLocalTime()
+        .format(etaClockFormatter)
+
+/** Signed delta relative to the fastest route ("+4 min", "-2 min", "+1 h 05 min"), or "" if < 30 s. */
+fun formatDeltaMinutes(deltaSeconds: Double): String {
+    if (abs(deltaSeconds) < 30.0) return ""
+    val sign = if (deltaSeconds >= 0.0) "+" else "-"
+    val totalMinutes = (abs(deltaSeconds) / 60.0).roundToInt().coerceAtLeast(1)
+    return if (totalMinutes < 60) {
+        "$sign$totalMinutes min"
+    } else {
+        String.format(Locale.US, "%s%d h %02d min", sign, totalMinutes / 60, totalMinutes % 60)
+    }
 }
 
 /** Session clock: "04:12" or "1:04:12". */

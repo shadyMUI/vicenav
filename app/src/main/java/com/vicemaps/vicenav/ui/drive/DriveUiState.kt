@@ -1,11 +1,14 @@
 package com.vicemaps.vicenav.ui.drive
 
+import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.SavedPlace
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
 import com.vicemaps.vicenav.core.model.ThemeConfig
 import com.vicemaps.vicenav.core.model.TripStats
 import com.vicemaps.vicenav.core.model.VehicleState
+import com.vicemaps.vicenav.map.CameraSwitchPlan
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.offline.OfflineRegion
 import com.vicemaps.vicenav.routing.TravelMode
@@ -20,6 +23,12 @@ data class DriveUiState(
     val themeMode: ThemeMode = ThemeMode.AUTO,
     val voiceMode: VoiceGuidanceMode = VoiceGuidanceMode.FULL_VOICE,
     val recentDestinations: List<RecentDestination> = emptyList(),
+    /** Locally saved Home, Work and favorite places. */
+    val savedPlaces: List<SavedPlace> = emptyList(),
+    /** Selected map base/overlay layer (Standard, Satellite, Transit, Bike). */
+    val mapLayerMode: MapLayerMode = MapLayerMode.DEFAULT,
+    /** Posted speed limit (km/h) at the vehicle's current position during car guidance. */
+    val speedLimitKmh: Int? = null,
     /** Pink route line and markers to draw on the map. */
     val routeOverlay: RouteOverlay? = null,
     val vehicle: VehicleState? = null,
@@ -46,6 +55,12 @@ data class DriveUiState(
     /** Car route filters (persisted): avoid toll roads / motorways. */
     val avoidTolls: Boolean = false,
     val avoidMotorways: Boolean = false,
+    /** Whether the cinematic camera flight on search is enabled (persisted, default ON). */
+    val cameraSwitchAnimation: Boolean = true,
+    /** One-shot camera switch request consumed by MapPanel; seq changes on every new request. */
+    val cameraSwitch: CameraSwitchRequest? = null,
+    /** Incremented to frame search result pins and the user position on the map. */
+    val searchResultsFrameSeq: Int = 0,
     /** Non-null while the offline maps download screen is open. */
     val offline: OfflineUiState? = null,
 ) {
@@ -56,3 +71,9 @@ data class DriveUiState(
     val isDriving: Boolean
         get() = isMockMode || hasLocationPermission
 }
+
+/** Monotonic camera animation request handed from DriveViewModel to MapPanel. */
+data class CameraSwitchRequest(
+    val seq: Int,
+    val plan: CameraSwitchPlan,
+)

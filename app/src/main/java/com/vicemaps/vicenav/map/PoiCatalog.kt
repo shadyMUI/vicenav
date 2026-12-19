@@ -265,4 +265,6 @@ data class PoiSelection(
     val categoryLabel: String,
     val iconId: String,
     val location: GeoPoint,
+    /** OSM element (`N123`, `W45`, `R6`) when known, e.g. for a place picked from search. */
+    val osmRef: String? = null,
 )

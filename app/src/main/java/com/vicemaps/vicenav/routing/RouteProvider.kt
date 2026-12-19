@@ -17,6 +17,7 @@ interface RouteProvider {
         destinationName: String = "",
         waypoints: List<GeoPoint> = emptyList(),
         mode: TravelMode = TravelMode.CAR,
+        startBearingDeg: Double? = null,
     ): RouteResult
 
     /**
@@ -29,5 +30,6 @@ interface RouteProvider {
         destinationName: String = "",
         waypoints: List<GeoPoint> = emptyList(),
         mode: TravelMode = TravelMode.CAR,
-    ): List<RouteResult> = listOf(route(start, destination, destinationName, waypoints, mode))
+        startBearingDeg: Double? = null,
+    ): List<RouteResult> = listOf(route(start, destination, destinationName, waypoints, mode, startBearingDeg))
 }

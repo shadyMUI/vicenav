@@ -25,6 +25,7 @@ private val Context.viceNavDataStore: DataStore<Preferences> by preferencesDataS
 class SettingsRepository(context: Context) {
     private val json = Json {
         ignoreUnknownKeys = true
+        coerceInputValues = true
         encodeDefaults = true
     }
     private val dataStore = context.applicationContext.viceNavDataStore
@@ -44,7 +45,12 @@ class SettingsRepository(context: Context) {
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         dataStore.edit { preferences ->
-            val current = preferences[settingsKey]?.let(::decode) ?: AppSettings()
+            val raw = preferences[settingsKey]
+            val current = if (raw == null) {
+                AppSettings()
+            } else {
+                runCatching { json.decodeFromString<AppSettings>(raw) }.getOrNull() ?: return@edit
+            }
             preferences[settingsKey] = json.encodeToString(transform(current))
         }
     }

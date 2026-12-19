@@ -120,6 +120,7 @@ object PoiIconFactory {
             "poi_theatre" -> drawMasks(canvas, PICTURE_WHITE, tile)
             "poi_hospital" -> drawMedicalCross(canvas, PICTURE_WHITE)
             "poi_police" -> drawPoliceShield(canvas, PICTURE_WHITE, tile)
+            "poi_place" -> drawPlacePin(canvas, PICTURE_WHITE, tile)
             else -> drawShoppingBag(canvas, PICTURE_WHITE)
         }
         return bitmap
@@ -232,6 +233,19 @@ object PoiIconFactory {
         canvas.drawOval(RectF(41.4f, 26.5f, 46f, 29.6f), sesame)
         canvas.drawRoundRect(RectF(15f, 38.5f, 57f, 44.5f), 3f, 3f, fill(fg))
         canvas.drawRoundRect(RectF(18.5f, 47f, 53.5f, 54.5f), 3.8f, 3.8f, fill(fg))
+    }
+
+    private fun drawPlacePin(canvas: Canvas, fg: Int, bg: Int) {
+        val pin = Path().apply {
+            moveTo(36f, 59f)
+            cubicTo(31f, 50f, 18f, 40f, 18f, 28f)
+            cubicTo(18f, 17.5f, 26f, 11f, 36f, 11f)
+            cubicTo(46f, 11f, 54f, 17.5f, 54f, 28f)
+            cubicTo(54f, 40f, 41f, 50f, 36f, 59f)
+            close()
+        }
+        canvas.drawPath(pin, fill(fg))
+        canvas.drawCircle(36f, 28f, 7.5f, fill(bg))
     }
 
     private fun drawCoffee(canvas: Canvas, fg: Int) {

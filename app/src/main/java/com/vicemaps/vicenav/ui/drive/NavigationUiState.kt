@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.drive
 
+import com.vicemaps.vicenav.config.SavedPlaceKind
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.routing.model.LaneInfo
 import com.vicemaps.vicenav.routing.model.RouteResult
@@ -25,10 +26,16 @@ sealed interface NavigationUiState {
         val suggestions: List<PlaceSuggestion> = emptyList(),
         val noResults: Boolean = false,
         val errorMessage: String? = null,
-        /** True while picking an intermediate stop for the current RoutePreview. */
+        /** True while picking an intermediate stop for the current RoutePreview or active navigation. */
         val addStopMode: Boolean = false,
+        /** True when adding a stop / searching along the route during active guidance. */
+        val addStopDuringNavigation: Boolean = false,
+        /** Non-null while picking an address for Home or Work. */
+        val savedPlacePickerKind: SavedPlaceKind? = null,
         /** When true, suggestions are ordered by straight-line distance from the vehicle. */
         val sortByDistance: Boolean = false,
+        /** When true, search results are displayed as tappable pins on the map instead of a dropdown list. */
+        val showResultsOnMap: Boolean = false,
     ) : NavigationUiState
 
     /**
@@ -46,6 +53,8 @@ sealed interface NavigationUiState {
         val errorMessage: String? = null,
         /** Travel profile used for this preview (car, transit, foot or bike). */
         val mode: TravelMode = TravelMode.CAR,
+        /** True when the camera frames the whole route instead of the destination landing view. */
+        val isOverviewMode: Boolean = false,
     ) : NavigationUiState
 
     /** Active Turn-by-Turn navigation with turn banner, optional lanes, TTS and off-route rerouting. */
@@ -65,9 +74,10 @@ sealed interface NavigationUiState {
         val stops: List<PlaceSuggestion> = emptyList(),
     ) : NavigationUiState
 
-    /** Vehicle reached within 25 m of the destination. */
+    /** Vehicle reached destination. */
     data class Arrived(
         val destination: PlaceSuggestion,
+        val arrivalSideHint: String? = null,
     ) : NavigationUiState
 }
 
@@ -83,6 +93,12 @@ enum class RouteOverlayMode {
     ACTIVE,
 }
 
+/** Geometry + option index for a tappable alternative route drawn beneath the selected route. */
+data class AlternativeRouteOverlay(
+    val routeIndex: Int,
+    val points: List<GeoPoint>,
+)
+
 /**
  * Route geometry plus drawing mode handed to [MapPanel].
  */
@@ -94,6 +110,6 @@ data class RouteOverlay(
     val destination: GeoPoint? = null,
     /** Monotonic id bumped when a brand-new route is loaded or rerouted (for camera framing). */
     val routeVersion: Int = 0,
-    /** Alternative routes drawn as muted lines under the selected route in RoutePreview. */
-    val alternatives: List<List<GeoPoint>> = emptyList(),
+    /** Alternative routes drawn as muted tappable lines under the selected route in RoutePreview. */
+    val alternatives: List<AlternativeRouteOverlay> = emptyList(),
 )

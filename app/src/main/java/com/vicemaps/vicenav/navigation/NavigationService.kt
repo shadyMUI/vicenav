@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.navigation
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -40,7 +42,28 @@ class NavigationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification(NavigationStatusBus.active.value))
+        if (intent?.action == ACTION_STOP) {
+            NavigationStatusBus.active.value = null
+            NavigationStatusBus.stopRequests.tryEmit(Unit)
+            NavigationWidgetProvider.updateAll(this, null)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Android 14+ forbids starting a location-typed foreground service without location permission.
+        if (!hasLocationPermission(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(NavigationStatusBus.active.value))
+        } catch (_: SecurityException) {
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (_: IllegalStateException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (collectJob == null) {
             collectJob = scope.launch {
                 NavigationStatusBus.active.collectLatest { state ->
@@ -55,7 +78,7 @@ class NavigationService : Service() {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -107,6 +130,12 @@ class NavigationService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, NavigationService::class.java).apply { action = ACTION_STOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nav_notification)
             .setContentTitle(title)
@@ -119,6 +148,7 @@ class NavigationService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentIntent)
+            .addAction(0, "Esci", stopIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
@@ -126,8 +156,16 @@ class NavigationService : Service() {
     companion object {
         const val CHANNEL_ID = "vicenav_navigation"
         const val NOTIFICATION_ID = 4201
+        const val ACTION_STOP = "com.vicemaps.vicenav.ACTION_STOP_NAVIGATION"
+
+        fun hasLocationPermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
 
         fun start(context: Context) {
+            if (!hasLocationPermission(context)) return
             val intent = Intent(context, NavigationService::class.java)
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }

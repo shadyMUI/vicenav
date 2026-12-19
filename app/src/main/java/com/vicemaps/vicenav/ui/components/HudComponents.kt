@@ -124,6 +124,7 @@ fun OutlinedHudText(
     fontFamily: FontFamily = ViceSans,
     outlineWidth: Float = 4f,
     letterSpacing: TextUnit = TextUnit.Unspecified,
+    color: Color = Color.White,
 ) {
     val base = TextStyle(
         fontSize = fontSize,
@@ -139,7 +140,7 @@ fun OutlinedHudText(
             maxLines = 1,
             style = base.copy(drawStyle = Stroke(width = outlineWidth, join = StrokeJoin.Round)),
         )
-        Text(text = text, color = Color.White, maxLines = 1, style = base)
+        Text(text = text, color = color, maxLines = 1, style = base)
     }
 }
 

@@ -66,8 +66,10 @@ data class MapCameraConfig(
  *
  * Feed it fixes with [onLocation] and call [tick] once per display frame with the frame delta.
  * The controller interpolates the vehicle pose ([marker]) between fixes and derives the camera
- * from it, so the cursor stays locked on the focal point while following. When the user pans
- * the map, [onUserGesture] pauses following; [recenter] resumes it with a short glide.
+ * from it, so the cursor stays locked on the focal point while following. While exploring the
+ * view stays north-up; [setNavigationLock] switches it to the heading-up driving view used
+ * during guidance. When the user pans the map, [onUserGesture] pauses following; [recenter]
+ * resumes it with a short glide.
  */
 class MapController(
     val config: MapCameraConfig = MapCameraConfig(),
@@ -109,11 +111,11 @@ class MapController(
      * Registers a new fix. The first fix after construction or [reset] snaps the camera exactly
      * onto the vehicle; later fixes become the target for [tick].
      */
-    fun onLocation(state: VehicleState) {
-        lastSpeedKmh = state.speedKmh
+    /** Speed-dependent 3D follow pose (zoom, pitch and heading-up bearing) for [state]. */
+    fun followPoseFor(state: VehicleState): MapCameraState {
         val span = (config.speedRangeKmh - config.lowSpeedFloorKmh).coerceAtLeast(1f)
         val speedRatio = ((state.speedKmh - config.lowSpeedFloorKmh) / span).coerceIn(0f, 1f).toDouble()
-        val nextTarget = MapCameraState(
+        return MapCameraState(
             lat = state.lat,
             lon = state.lon,
             zoom = lerp(config.followZoomLowSpeed, config.followZoomHighSpeed, speedRatio)
@@ -121,6 +123,11 @@ class MapController(
             bearingDeg = normalizeBearing(state.bearing.toDouble()),
             pitchDeg = lerp(config.followPitchLowSpeed, config.followPitchHighSpeed, speedRatio),
         )
+    }
+
+    fun onLocation(state: VehicleState) {
+        lastSpeedKmh = state.speedKmh
+        val nextTarget = followPoseFor(state)
         target = nextTarget
         if (!hasFix) {
             hasFix = true
@@ -130,7 +137,9 @@ class MapController(
                 bearingDeg = nextTarget.bearingDeg,
                 puckBearingDeg = puckBearingFor(nextTarget.bearingDeg),
             )
-            if (_isFollowing.value) _camera.value = nextTarget
+            if (_isFollowing.value) {
+                _camera.value = nextTarget.copy(bearingDeg = followBearingFor(nextTarget.bearingDeg))
+            }
         }
     }
 
@@ -157,10 +166,21 @@ class MapController(
     /**
      * Locks the view like a car navigator while guidance is active: heading-up camera and the
      * puck always pointing along the travel direction (the phone compass is ignored at rest).
-     * User gestures still pause following; [recenter] re-locks the view.
+     * Without the lock (Explore) the camera follows the vehicle north-up.
+     * User gestures still pause following; [recenter] resumes the current follow behaviour.
      */
     fun setNavigationLock(enabled: Boolean) {
+        if (navigationLock == enabled) return
         navigationLock = enabled
+        if (!_isFollowing.value) return
+        // Glide between north-up (Explore) and heading-up (navigation) instead of snapping.
+        val currentBearing = _camera.value.bearingDeg
+        val targetBearing = if (enabled) {
+            _marker.value?.bearingDeg ?: currentBearing
+        } else {
+            NORTH_BEARING_DEG
+        }
+        offsetBearing = shortestAngleDelta(targetBearing, currentBearing)
     }
 
     /** Called when the driver drags/rotates/tilts the map by hand. */
@@ -168,7 +188,10 @@ class MapController(
         _isFollowing.value = false
     }
 
-    /** Re-enables camera following; the camera then glides back to the vehicle. */
+    /**
+     * Re-enables camera following; the camera then glides back onto the vehicle, north-up in
+     * Explore or heading-up during navigation.
+     */
     fun recenter() {
         if (_isFollowing.value) return
         val pose = _marker.value
@@ -176,7 +199,7 @@ class MapController(
         if (pose != null) {
             offsetLat = current.lat - pose.lat
             offsetLon = current.lon - pose.lon
-            offsetBearing = shortestAngleDelta(pose.bearingDeg, current.bearingDeg)
+            offsetBearing = shortestAngleDelta(followBearingFor(pose.bearingDeg), current.bearingDeg)
         }
         _isFollowing.value = true
     }
@@ -190,7 +213,7 @@ class MapController(
         _camera.value = MapCameraState(
             lat = lat,
             lon = lon,
-            zoom = zoom.coerceIn(config.minZoom, config.maxZoom),
+            zoom = zoom.coerceIn(MIN_SYNC_ZOOM, MAX_SYNC_ZOOM),
             bearingDeg = normalizeBearing(bearingDeg),
             pitchDeg = pitchDeg,
         )
@@ -246,7 +269,7 @@ class MapController(
             lat = nextPose.lat + offsetLat,
             lon = nextPose.lon + offsetLon,
             zoom = lerp(current.zoom, goal.zoom, alpha(dt, config.zoomTauSeconds)),
-            bearingDeg = normalizeBearing(nextPose.bearingDeg + offsetBearing),
+            bearingDeg = normalizeBearing(followBearingFor(nextPose.bearingDeg) + offsetBearing),
             pitchDeg = lerp(current.pitchDeg, goal.pitchDeg, alpha(dt, config.pitchTauSeconds)),
         )
         _camera.value = next
@@ -270,6 +293,10 @@ class MapController(
         }
     }
 
+    /** Heading-up behind the vehicle during guidance; north-up while exploring. */
+    private fun followBearingFor(travelBearingDeg: Double): Double =
+        if (navigationLock) travelBearingDeg else NORTH_BEARING_DEG
+
     private fun puckBearingFor(travelBearingDeg: Double): Double {
         if (navigationLock) return travelBearingDeg
         val heading = smoothedDeviceHeadingDeg
@@ -283,6 +310,9 @@ class MapController(
     companion object {
         private const val MAX_TICK_SECONDS = 0.2
         private const val MIN_TAU_SECONDS = 0.01
+        private const val MIN_SYNC_ZOOM = 1.0
+        private const val MAX_SYNC_ZOOM = 24.0
+        private const val NORTH_BEARING_DEG = 0.0
 
         fun lerp(a: Double, b: Double, t: Double): Double = a + (b - a) * t
 

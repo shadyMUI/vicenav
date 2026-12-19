@@ -5,13 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.view.Gravity
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,19 +30,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.map.CameraPose
+import com.vicemaps.vicenav.map.CameraSwitchAnimator
+import com.vicemaps.vicenav.map.CameraSwitchKind
 import com.vicemaps.vicenav.map.MapCameraState
 import com.vicemaps.vicenav.map.MapController
 import com.vicemaps.vicenav.map.MarkerState
@@ -45,8 +60,12 @@ import com.vicemaps.vicenav.map.PoiIconFactory
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.map.RouteGeometry
 import com.vicemaps.vicenav.offline.OfflineMapServer
+import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.themes.LoadedTheme
 import com.vicemaps.vicenav.themes.ThemeRepository
+import com.vicemaps.vicenav.ui.components.OutlinedHudText
+import com.vicemaps.vicenav.ui.theme.ViceSans
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -64,20 +83,46 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 
 private const val PLAYER_SOURCE_ID = "vicenav-player-source"
+private const val PLAYER_ACCURACY_LAYER_ID = "vicenav-player-accuracy"
+private const val PLAYER_CONE_LAYER_ID = "vicenav-player-cone"
+private const val PLAYER_CONE_IMAGE_ID = "vicenav-player-cone-icon"
 private const val PLAYER_LAYER_ID = "vicenav-player-layer"
 private const val PLAYER_IMAGE_ID = "vicenav-player-icon"
+
+private const val SOURCE_SATELLITE = "vicenav-satellite-source"
+private const val LAYER_SATELLITE = "vicenav-satellite-layer"
+private const val SOURCE_BIKE = "vicenav-bike-source"
+private const val LAYER_BIKE = "vicenav-bike-layer"
+private const val SOURCE_TRANSIT = "vicenav-transit-source"
+private const val LAYER_TRANSIT = "vicenav-transit-layer"
+private const val BUILDING_3D_LAYER_ID = "building_3d"
+private const val ROAD_LABEL_ANCHOR_LAYER_ID = "road_label_minor"
+
+private const val SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+private const val BIKE_TILE_URL = "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png"
+private const val TRANSIT_TILE_URL = "https://a.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png"
+private const val ROUTE_ALT_TAP_TOLERANCE_DP = 22f
+private const val METERS_PER_PX_EQUATOR_Z0 = 156543.03392
+private val SCALE_STEPS_METERS = intArrayOf(10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000)
+
+private data class ScaleBarInfo(val label: String, val widthDp: Float)
 
 private const val ROUTE_SOURCE_ID = "vicenav-route-source"
 private const val ROUTE_CASING_LAYER_ID = "vicenav-route-casing"
@@ -97,6 +142,10 @@ private const val POI_SOURCE_LAYER = "poi"
 private const val POI_ICON_LAYER_ID = "vicenav-poi-icons"
 private const val POI_SELECTED_LAYER_ID = "vicenav-poi-selected"
 private const val POI_SELECTED_SOURCE_ID = "vicenav-poi-selected-source"
+private const val SEARCH_PIN_SOURCE_ID = "vicenav-search-pin-source"
+private const val SEARCH_PIN_LAYER_ID = "vicenav-search-pin-layer"
+private const val SEARCH_PIN_IMAGE_ID = "vicenav-search-pin-icon"
+private const val SEARCH_PIN_TAP_TOLERANCE_DP = 22f
 private const val POI_MIN_ZOOM = 14.8f
 private const val POI_LABEL_MIN_ZOOM = 16.8f
 private const val POI_TAP_TOLERANCE_DP = 16f
@@ -111,6 +160,7 @@ private const val ROUTE_AHEAD_METERS = 900.0
 private const val ROUTE_UPDATE_INTERVAL_NANOS = 50_000_000L
 private const val CAMERA_ANIM_MILLIS = 700
 private const val NORTH_ANIM_MILLIS = 380
+private const val SNAP_TO_VEHICLE_METERS = 2.0
 
 /**
  * Hosts the MapLibre [MapView] inside Compose with full lifecycle safety, gesture handling,
@@ -125,6 +175,7 @@ fun MapPanel(
     routeOverlay: RouteOverlay?,
     northResetSeq: Int,
     overviewSeq: Int,
+    cameraSwitch: CameraSwitchRequest? = null,
     poiIconsEnabled: Boolean,
     poiLabelsEnabled: Boolean,
     poiClickEnabled: Boolean,
@@ -136,6 +187,14 @@ fun MapPanel(
     onUserGesture: () -> Unit,
     onMapLongPress: (GeoPoint) -> Unit,
     modifier: Modifier = Modifier,
+    mapLayerMode: MapLayerMode = MapLayerMode.DEFAULT,
+    onSelectRouteOption: (Int) -> Unit = {},
+    vehicleAccuracyMeters: Float? = null,
+    showHeadingCone: Boolean = false,
+    showScaleBar: Boolean = false,
+    searchPins: List<PlaceSuggestion> = emptyList(),
+    searchResultsFrameSeq: Int = 0,
+    onSearchPinSelected: (PlaceSuggestion) -> Unit = {},
     safeTop: Dp = 128.dp,
     safeBottom: Dp = 100.dp,
     safeLeft: Dp = 20.dp,
@@ -146,6 +205,14 @@ fun MapPanel(
     val density = LocalDensity.current
     val currentOnUserGesture by rememberUpdatedState(onUserGesture)
     val currentOnMapLongPress by rememberUpdatedState(onMapLongPress)
+    val currentOnSelectRouteOption by rememberUpdatedState(onSelectRouteOption)
+    val currentVehicleAccuracy by rememberUpdatedState(vehicleAccuracyMeters)
+    val currentShowHeadingCone by rememberUpdatedState(showHeadingCone)
+    val currentMapLayerMode by rememberUpdatedState(mapLayerMode)
+    val currentSearchPins by rememberUpdatedState(searchPins)
+    val currentOnSearchPinSelected by rememberUpdatedState(onSearchPinSelected)
+    val isNightTheme = theme?.config?.id == ThemeRepository.NIGHT_THEME_ID
+    val currentIsNightTheme by rememberUpdatedState(isNightTheme)
     val currentSafeTop by rememberUpdatedState(safeTop)
     val currentSafeBottom by rememberUpdatedState(safeBottom)
     val currentSafeLeft by rememberUpdatedState(safeLeft)
@@ -201,6 +268,7 @@ fun MapPanel(
 
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
+    var scaleBarInfo by remember { mutableStateOf<ScaleBarInfo?>(null) }
     // Clamped edge dot offset (px); non-null ONLY when destination is set and off-screen.
     var offScreenWaypointOffset by remember { mutableStateOf<Offset?>(null) }
     val showOffScreenWaypoint by remember { derivedStateOf { offScreenWaypointOffset != null } }
@@ -242,11 +310,43 @@ fun MapPanel(
                 override fun onShoveEnd(detector: ShoveGestureDetector) = Unit
             })
             map.addOnMapClickListener { latLng ->
+                val screen = map.projection.toScreenLocation(latLng)
+                if (screen.x.isNaN() || screen.y.isNaN()) return@addOnMapClickListener false
+                val overlay = currentOverlay
+                if (overlay?.mode == RouteOverlayMode.PREVIEW && overlay.alternatives.isNotEmpty()) {
+                    val altTolerance = ROUTE_ALT_TAP_TOLERANCE_DP * context.resources.displayMetrics.density
+                    val altRect = RectF(
+                        screen.x - altTolerance,
+                        screen.y - altTolerance,
+                        screen.x + altTolerance,
+                        screen.y + altTolerance,
+                    )
+                    val altFeature = map.queryRenderedFeatures(altRect, ROUTE_ALT_LAYER_ID).firstOrNull()
+                    val altIndex = altFeature?.getNumberProperty("routeIndex")?.toInt()
+                    if (altIndex != null) {
+                        currentOnSelectRouteOption(altIndex)
+                        return@addOnMapClickListener true
+                    }
+                }
+                val pins = currentSearchPins
+                if (pins.isNotEmpty()) {
+                    val pinTolerance = SEARCH_PIN_TAP_TOLERANCE_DP * context.resources.displayMetrics.density
+                    val pinRect = RectF(
+                        screen.x - pinTolerance,
+                        screen.y - pinTolerance,
+                        screen.x + pinTolerance,
+                        screen.y + pinTolerance,
+                    )
+                    val pinFeature = map.queryRenderedFeatures(pinRect, SEARCH_PIN_LAYER_ID).firstOrNull()
+                    val pinIndex = pinFeature?.getNumberProperty("pinIndex")?.toInt()
+                    if (pinIndex != null && pinIndex in pins.indices) {
+                        currentOnSearchPinSelected(pins[pinIndex])
+                        return@addOnMapClickListener true
+                    }
+                }
                 if (!currentPoiClickEnabled || !currentPoiIconsEnabled) {
                     return@addOnMapClickListener false
                 }
-                val screen = map.projection.toScreenLocation(latLng)
-                if (screen.x.isNaN() || screen.y.isNaN()) return@addOnMapClickListener false
                 val tolerance = POI_TAP_TOLERANCE_DP * context.resources.displayMetrics.density
                 val rect = RectF(
                     screen.x - tolerance,
@@ -281,12 +381,19 @@ fun MapPanel(
                 true
             }
             map.addOnCameraMoveListener {
-                controller.onMapBearingChanged(map.cameraPosition.bearing.toDouble())
+                val pos = map.cameraPosition
+                controller.onMapBearingChanged(pos.bearing.toDouble())
+                pos.target?.let { target ->
+                    val nextScale = computeScaleBarInfo(target.latitude, pos.zoom, density.density)
+                    if (nextScale != scaleBarInfo) scaleBarInfo = nextScale
+                }
             }
             map.addOnCameraIdleListener {
-                if (!controller.isFollowing.value) {
-                    val position = map.cameraPosition
-                    position.target?.let { target ->
+                val position = map.cameraPosition
+                position.target?.let { target ->
+                    val nextScale = computeScaleBarInfo(target.latitude, position.zoom, density.density)
+                    if (nextScale != scaleBarInfo) scaleBarInfo = nextScale
+                    if (!controller.isFollowing.value) {
                         controller.syncCamera(
                             lat = target.latitude,
                             lon = target.longitude,
@@ -326,26 +433,91 @@ fun MapPanel(
             )
             installRouteLayers(style)
             installMarkerLayers(style)
+            installSearchPinLayer(style, context)
             installPlayerLayer(style, context)
+            installOverlayMapLayers(style)
+            applyMapLayerMode(style, currentMapLayerMode, currentIsNightTheme)
             loadedStyle = style
         }
     }
 
-    // POI visibility: icons follow the persisted setting; names only in Explore/Searching
-    // (hidden in Navigating via an empty text-field) and only from zoom 16.8.
-    LaunchedEffect(loadedStyle, poiIconsEnabled, poiLabelsEnabled, selectedPoi) {
+    // Toggle Satellite / Bike / Transit raster overlay layers, 3D buildings and label contrast.
+    LaunchedEffect(loadedStyle, mapLayerMode, isNightTheme) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        applyMapLayerMode(style, mapLayerMode, isNightTheme)
+    }
+
+    // POI visibility: icons follow the persisted setting (hidden while search result pins are shown).
+    val hasSearchPins = searchPins.isNotEmpty()
+    LaunchedEffect(loadedStyle, poiIconsEnabled, poiLabelsEnabled, selectedPoi, hasSearchPins) {
         val style = loadedStyle ?: return@LaunchedEffect
         style.getLayer(POI_ICON_LAYER_ID)?.setProperties(
-            PropertyFactory.visibility(if (poiIconsEnabled) Property.VISIBLE else Property.NONE),
+            PropertyFactory.visibility(if (poiIconsEnabled && !hasSearchPins) Property.VISIBLE else Property.NONE),
             PropertyFactory.textField(
-                if (poiIconsEnabled && poiLabelsEnabled) poiLabelExpression() else Expression.literal(""),
+                if (poiIconsEnabled && poiLabelsEnabled && !hasSearchPins) poiLabelExpression() else Expression.literal(""),
             ),
         )
         style.getLayer(POI_SELECTED_LAYER_ID)?.setProperties(
             PropertyFactory.visibility(
-                if (poiIconsEnabled && selectedPoi != null) Property.VISIBLE else Property.NONE,
+                if ((poiIconsEnabled || hasSearchPins) && selectedPoi != null) Property.VISIBLE else Property.NONE,
             ),
         )
+    }
+
+    // Populate search result pins on the map like Google Maps.
+    LaunchedEffect(loadedStyle, searchPins) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        val source = style.getSourceAs<GeoJsonSource>(SEARCH_PIN_SOURCE_ID) ?: return@LaunchedEffect
+        source.setGeoJson(
+            FeatureCollection.fromFeatures(
+                searchPins.mapIndexed { index, place ->
+                    Feature.fromGeometry(Point.fromLngLat(place.location.lon, place.location.lat)).apply {
+                        addNumberProperty("pinIndex", index)
+                        addStringProperty("title", place.title)
+                    }
+                },
+            ),
+        )
+    }
+
+    // Frame the nearest search pins + vehicle position when entering map-results mode.
+    LaunchedEffect(mapInstance, searchResultsFrameSeq) {
+        val map = mapInstance ?: return@LaunchedEffect
+        if (searchResultsFrameSeq <= 0) return@LaunchedEffect
+        val pins = currentSearchPins
+        if (pins.isEmpty()) return@LaunchedEffect
+        currentOnUserGesture()
+        val points = pins.take(10).map { it.location }
+        val leftPx = with(density) { (currentSafeLeft + 24.dp).roundToPx() }
+        val topPx = with(density) { (currentSafeTop + 16.dp).roundToPx() }
+        val rightPx = with(density) { (currentSafeRight + 24.dp).roundToPx() }
+        val bottomPx = with(density) { (currentSafeBottom + 24.dp).roundToPx() }
+        if (points.size >= 2 || controller.marker.value != null) {
+            frameRouteBounds(
+                map = map,
+                points = points,
+                marker = controller.marker.value,
+                leftPx = leftPx,
+                topPx = topPx,
+                rightPx = rightPx,
+                bottomPx = bottomPx,
+            )
+        } else {
+            val single = points.first()
+            map.animateCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(single.lat, single.lon))
+                        .zoom(16.0)
+                        .bearing(0.0)
+                        .tilt(0.0)
+                        .build(),
+                ),
+                CAMERA_ANIM_MILLIS,
+            )
+        }
+        delay(CAMERA_ANIM_MILLIS.toLong())
+        syncControllerFromMap(map, controller)
     }
 
     // Pink selection ring under the tapped POI.
@@ -382,11 +554,15 @@ fun MapPanel(
         map.animateCamera(CameraUpdateFactory.newCameraPosition(position), POI_FOCUS_ANIM_MILLIS)
     }
 
-    // Compass tap: smoothly rotate map bearing back to North (0°).
+    // Compass tap: smoothly rotate map bearing back to North (0°) and flatten tilt (0°).
     LaunchedEffect(mapInstance, northResetSeq) {
         val map = mapInstance ?: return@LaunchedEffect
         if (northResetSeq <= 0) return@LaunchedEffect
-        map.animateCamera(CameraUpdateFactory.bearingTo(0.0), NORTH_ANIM_MILLIS)
+        val flatNorth = CameraPosition.Builder(map.cameraPosition)
+            .bearing(0.0)
+            .tilt(0.0)
+            .build()
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(flatNorth), NORTH_ANIM_MILLIS)
     }
 
     // Overview button in Navigating: flat north-up view of the remaining route.
@@ -406,23 +582,104 @@ fun MapPanel(
         )
     }
 
-    // RoutePreview: flat north-up framing of the entire route with asymmetric padding.
-    val previewVersion = if (routeOverlay?.mode == RouteOverlayMode.PREVIEW) routeOverlay.routeVersion else -1
-    LaunchedEffect(mapInstance, previewVersion) {
+    // Camera switch requests from DriveViewModel: search flight, ease, route overview and the
+    // compact return to the vehicle driving view. A new seq cancels the running animation.
+    LaunchedEffect(mapInstance, cameraSwitch?.seq) {
         val map = mapInstance ?: return@LaunchedEffect
-        if (previewVersion < 0) return@LaunchedEffect
-        val overlay = currentOverlay ?: return@LaunchedEffect
-        if (overlay.points.size < 2) return@LaunchedEffect
-        controller.onUserGesture()
-        frameRouteBounds(
-            map = map,
-            points = overlay.points,
-            marker = controller.marker.value,
-            leftPx = with(density) { (currentSafeLeft + 28.dp).roundToPx() },
-            topPx = with(density) { currentSafeTop.roundToPx() },
-            rightPx = with(density) { (currentSafeRight + 28.dp).roundToPx() },
-            bottomPx = with(density) { currentSafeBottom.roundToPx() },
-        )
+        val request = cameraSwitch ?: return@LaunchedEffect
+        val plan = request.plan
+        when (plan.kind) {
+            CameraSwitchKind.OVERVIEW -> {
+                val overlay = currentOverlay ?: return@LaunchedEffect
+                if (overlay.points.size < 2) return@LaunchedEffect
+                controller.onUserGesture()
+                frameRouteBounds(
+                    map = map,
+                    points = overlay.points,
+                    marker = controller.marker.value,
+                    leftPx = with(density) { (currentSafeLeft + 28.dp).roundToPx() },
+                    topPx = with(density) { currentSafeTop.roundToPx() },
+                    rightPx = with(density) { (currentSafeRight + 28.dp).roundToPx() },
+                    bottomPx = with(density) { currentSafeBottom.roundToPx() },
+                )
+                delay(CAMERA_ANIM_MILLIS.toLong())
+                syncControllerFromMap(map, controller)
+            }
+
+            CameraSwitchKind.EASE -> {
+                controller.onUserGesture()
+                map.animateCamera(
+                    CameraUpdateFactory.newCameraPosition(plan.end.toCameraPosition(0.0)),
+                    CameraSwitchAnimator.EASE_DURATION_MILLIS.toInt(),
+                )
+                delay(CameraSwitchAnimator.EASE_DURATION_MILLIS)
+                controller.syncCamera(
+                    lat = plan.end.lat,
+                    lon = plan.end.lon,
+                    zoom = plan.end.zoom,
+                    bearingDeg = plan.end.bearingDeg,
+                    pitchDeg = plan.end.pitchDeg,
+                )
+            }
+
+            CameraSwitchKind.SEARCH_FLIGHT, CameraSwitchKind.RETURN -> {
+                controller.onUserGesture()
+                if (plan.kind == CameraSwitchKind.SEARCH_FLIGHT) {
+                    // If the user had dragged the map away from the vehicle, snap back to the
+                    // vehicle first, then start the 3-step climb from there.
+                    val target = map.cameraPosition.target
+                    if (target != null) {
+                        val drift = GeoPoint(target.latitude, target.longitude)
+                            .distanceTo(GeoPoint(plan.start.lat, plan.start.lon))
+                        if (drift > SNAP_TO_VEHICLE_METERS) {
+                            map.moveCamera(
+                                CameraUpdateFactory.newCameraPosition(plan.start.toCameraPosition(0.0)),
+                            )
+                        }
+                    }
+                }
+                val endPadding = if (plan.kind == CameraSwitchKind.RETURN) {
+                    topPadding(mapView, controller)
+                } else {
+                    0.0
+                }
+                val totalMillis = plan.totalDurationMillis.coerceAtLeast(1L)
+                var startNanos = 0L
+                while (isActive) {
+                    var finished = false
+                    withFrameNanos { frameNanos ->
+                        if (startNanos == 0L) startNanos = frameNanos
+                        val elapsed = (frameNanos - startNanos) / 1_000_000L
+                        val progress = (elapsed.toFloat() / totalMillis).coerceIn(0f, 1f)
+                        val pose = CameraSwitchAnimator.poseAt(plan, elapsed.toFloat())
+                        val padding = if (plan.kind == CameraSwitchKind.RETURN) {
+                            endPadding * progress
+                        } else {
+                            0.0
+                        }
+                        map.moveCamera(
+                            CameraUpdateFactory.newCameraPosition(pose.toCameraPosition(padding)),
+                        )
+                        finished = elapsed >= totalMillis
+                    }
+                    if (finished) break
+                }
+                if (!isActive) return@LaunchedEffect
+                map.moveCamera(
+                    CameraUpdateFactory.newCameraPosition(plan.end.toCameraPosition(endPadding)),
+                )
+                controller.syncCamera(
+                    lat = plan.end.lat,
+                    lon = plan.end.lon,
+                    zoom = plan.end.zoom,
+                    bearingDeg = plan.end.bearingDeg,
+                    pitchDeg = plan.end.pitchDeg,
+                )
+                if (plan.kind == CameraSwitchKind.RETURN) {
+                    controller.recenter()
+                }
+            }
+        }
     }
 
     // Update origin & destination map circles whenever overlay changes.
@@ -446,11 +703,11 @@ fun MapPanel(
         altSource?.setGeoJson(
             FeatureCollection.fromFeatures(
                 overlay.alternatives
-                    .filter { it.size >= 2 }
-                    .map { points ->
+                    .filter { it.points.size >= 2 }
+                    .map { alt ->
                         Feature.fromGeometry(
-                            LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) }),
-                        )
+                            LineString.fromLngLats(alt.points.map { Point.fromLngLat(it.lon, it.lat) }),
+                        ).apply { addNumberProperty("routeIndex", alt.routeIndex) }
                     },
             ),
         )
@@ -497,6 +754,8 @@ fun MapPanel(
         val style = loadedStyle
         val playerSource = style?.getSourceAs<GeoJsonSource>(PLAYER_SOURCE_ID)
         val playerLayer = style?.getLayerAs<SymbolLayer>(PLAYER_LAYER_ID)
+        val playerAccuracyLayer = style?.getLayerAs<CircleLayer>(PLAYER_ACCURACY_LAYER_ID)
+        val playerConeLayer = style?.getLayerAs<SymbolLayer>(PLAYER_CONE_LAYER_ID)
         val routeSource = style?.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID)
 
         var lastFrameNanos = 0L
@@ -504,6 +763,8 @@ fun MapPanel(
         var lastApplied: MapCameraState? = null
         var lastPadding = Double.NaN
         var lastMarker: MarkerState? = null
+        var lastConeVisible: Boolean? = null
+        var lastAccuracyRadiusPx = -1f
         var lastOverlayRef: RouteOverlay? = null
         var lastTailFraction = Float.NaN
 
@@ -529,7 +790,29 @@ fun MapPanel(
                 if (marker != null && marker != lastMarker && playerSource != null) {
                     playerSource.setGeoJson(Feature.fromGeometry(Point.fromLngLat(marker.lon, marker.lat)))
                     playerLayer?.setProperties(PropertyFactory.iconRotate(marker.puckBearingDeg.toFloat()))
+                    playerConeLayer?.setProperties(PropertyFactory.iconRotate(marker.puckBearingDeg.toFloat()))
                     lastMarker = marker
+                }
+                val coneVisible = marker != null && currentShowHeadingCone
+                if (coneVisible != lastConeVisible) {
+                    playerConeLayer?.setProperties(
+                        PropertyFactory.visibility(if (coneVisible) Property.VISIBLE else Property.NONE),
+                    )
+                    lastConeVisible = coneVisible
+                }
+                val accuracy = currentVehicleAccuracy
+                val desiredRadiusPx = if (marker != null && accuracy != null && accuracy in 6f..250f) {
+                    val mpp = metersPerPixel(marker.lat, map.cameraPosition.zoom)
+                    if (mpp > 0.0) (accuracy / mpp).toFloat().coerceIn(18f, 95f) else 0f
+                } else {
+                    0f
+                }
+                if (abs(desiredRadiusPx - lastAccuracyRadiusPx) > 1.5f || (desiredRadiusPx == 0f && lastAccuracyRadiusPx != 0f)) {
+                    playerAccuracyLayer?.setProperties(
+                        PropertyFactory.visibility(if (desiredRadiusPx > 0f) Property.VISIBLE else Property.NONE),
+                        PropertyFactory.circleRadius(if (desiredRadiusPx > 0f) desiredRadiusPx else 18f),
+                    )
+                    lastAccuracyRadiusPx = desiredRadiusPx
                 }
 
                 val overlay = currentOverlay
@@ -619,7 +902,61 @@ fun MapPanel(
                     .background(Color(ROUTE_PINK), CircleShape),
             )
         }
+
+        val scaleInfo = scaleBarInfo
+        if (showScaleBar && scaleInfo != null) {
+            MapScaleBar(
+                info = scaleInfo,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 14.dp, top = safeTop),
+            )
+        }
     }
+}
+
+@Composable
+private fun MapScaleBar(info: ScaleBarInfo, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.Start) {
+        OutlinedHudText(
+            text = info.label,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = ViceSans,
+            outlineWidth = 2.5f,
+        )
+        Canvas(modifier = Modifier.width(info.widthDp.dp).height(6.dp)) {
+            val y = size.height - 1.dp.toPx()
+            val stroke = 2.dp.toPx()
+            val outline = 4.dp.toPx()
+            drawLine(Color(0xB3000000), Offset(0f, y), Offset(size.width, y), outline, StrokeCap.Square)
+            drawLine(Color(0xB3000000), Offset(0f, 0f), Offset(0f, y), outline, StrokeCap.Square)
+            drawLine(Color(0xB3000000), Offset(size.width, 0f), Offset(size.width, y), outline, StrokeCap.Square)
+            drawLine(Color.White, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Square)
+            drawLine(Color.White, Offset(0f, 0f), Offset(0f, y), stroke, StrokeCap.Square)
+            drawLine(Color.White, Offset(size.width, 0f), Offset(size.width, y), stroke, StrokeCap.Square)
+        }
+    }
+}
+
+private fun metersPerPixel(lat: Double, zoom: Double): Double =
+    METERS_PER_PX_EQUATOR_Z0 * cos(Math.toRadians(lat)).coerceAtLeast(0.01) / 2.0.pow(zoom)
+
+private fun computeScaleBarInfo(lat: Double, zoom: Double, density: Float): ScaleBarInfo? {
+    if (density <= 0f) return null
+    val mpp = metersPerPixel(lat, zoom)
+    if (mpp <= 0.0 || !mpp.isFinite()) return null
+    val minPx = 52f * density
+    val maxPx = 108f * density
+    val chosen = SCALE_STEPS_METERS.firstOrNull { meters ->
+        val px = (meters / mpp).toFloat()
+        px in minPx..maxPx
+    } ?: SCALE_STEPS_METERS.minByOrNull { meters ->
+        abs((meters / mpp).toFloat() - 80f * density)
+    } ?: return null
+    val widthDp = ((chosen / mpp).toFloat() / density).coerceIn(36f, 120f)
+    val label = if (chosen >= 1_000) "${chosen / 1_000} km" else "$chosen m"
+    return ScaleBarInfo(label = label, widthDp = widthDp)
 }
 
 private fun combineTailAndRemaining(
@@ -719,6 +1056,27 @@ private fun MapCameraState.toCameraPosition(topPaddingPx: Double): CameraPositio
         .tilt(pitchDeg)
         .padding(0.0, topPaddingPx, 0.0, 0.0)
         .build()
+
+private fun CameraPose.toCameraPosition(topPaddingPx: Double): CameraPosition =
+    CameraPosition.Builder()
+        .target(LatLng(lat, lon))
+        .zoom(zoom)
+        .bearing(bearingDeg)
+        .tilt(pitchDeg)
+        .padding(0.0, topPaddingPx, 0.0, 0.0)
+        .build()
+
+private fun syncControllerFromMap(map: MapLibreMap, controller: MapController) {
+    val position = map.cameraPosition
+    val target = position.target ?: return
+    controller.syncCamera(
+        lat = target.latitude,
+        lon = target.longitude,
+        zoom = position.zoom,
+        bearingDeg = position.bearing,
+        pitchDeg = position.tilt,
+    )
+}
 
 private fun installPoiLayers(
     style: Style,
@@ -970,12 +1328,185 @@ private fun fadeInGradient(color: Int, alpha: Float, fullAt: Float): Expression 
     )
 }
 
+private fun installOverlayMapLayers(style: Style) {
+    val anchor = when {
+        style.getLayer(ROAD_LABEL_ANCHOR_LAYER_ID) != null -> ROAD_LABEL_ANCHOR_LAYER_ID
+        style.getLayer(POI_SELECTED_LAYER_ID) != null -> POI_SELECTED_LAYER_ID
+        else -> null
+    }
+    fun addRasterOverlay(sourceId: String, layerId: String, url: String, maxZoom: Float, opacity: Float) {
+        if (style.getSource(sourceId) == null) {
+            val tileSet = TileSet("2.2.0", url).apply {
+                minZoom = 0f
+                this.maxZoom = maxZoom
+            }
+            style.addSource(RasterSource(sourceId, tileSet, 256))
+        }
+        if (style.getLayer(layerId) == null) {
+            val layer = RasterLayer(layerId, sourceId).withProperties(
+                PropertyFactory.rasterOpacity(opacity),
+                PropertyFactory.visibility(Property.NONE),
+            )
+            if (anchor != null) style.addLayerBelow(layer, anchor) else style.addLayer(layer)
+        }
+    }
+    addRasterOverlay(SOURCE_SATELLITE, LAYER_SATELLITE, SATELLITE_TILE_URL, maxZoom = 19f, opacity = 1.0f)
+    addRasterOverlay(SOURCE_BIKE, LAYER_BIKE, BIKE_TILE_URL, maxZoom = 18f, opacity = 0.85f)
+    addRasterOverlay(SOURCE_TRANSIT, LAYER_TRANSIT, TRANSIT_TILE_URL, maxZoom = 18f, opacity = 0.90f)
+}
+
+private fun applyMapLayerMode(style: Style, mode: MapLayerMode, isNight: Boolean) {
+    val isSat = mode == MapLayerMode.SATELLITE
+    style.getLayer(LAYER_SATELLITE)?.setProperties(
+        PropertyFactory.visibility(if (isSat) Property.VISIBLE else Property.NONE),
+    )
+    style.getLayer(LAYER_BIKE)?.setProperties(
+        PropertyFactory.visibility(if (mode == MapLayerMode.BIKE) Property.VISIBLE else Property.NONE),
+    )
+    style.getLayer(LAYER_TRANSIT)?.setProperties(
+        PropertyFactory.visibility(if (mode == MapLayerMode.TRANSIT) Property.VISIBLE else Property.NONE),
+    )
+    style.getLayer(BUILDING_3D_LAYER_ID)?.setProperties(
+        PropertyFactory.visibility(if (isSat) Property.NONE else Property.VISIBLE),
+    )
+
+    // Keep road, place and POI names crisp and readable on top of bright satellite roofs.
+    val roadIds = listOf("road_label_minor", "road_label_medium", "road_label_major", "place_neighbourhood", "place_suburb")
+    val majorPlaceIds = listOf("place_village", "place_town", "place_city")
+    val defaultRoadColor = if (isNight) "#8B93A1" else "#5E5D5A"
+    val defaultPlaceColor = if (isNight) "#CBD2DE" else "#383734"
+    val defaultHalo = if (isNight) "#101622" else "#CECBC6"
+
+    for (id in roadIds) {
+        style.getLayer(id)?.setProperties(
+            PropertyFactory.textColor(if (isSat) "#FFFFFF" else defaultRoadColor),
+            PropertyFactory.textHaloColor(if (isSat) "#0B0C0E" else defaultHalo),
+            PropertyFactory.textHaloWidth(if (isSat) 2.4f else 1.3f),
+            PropertyFactory.textHaloBlur(if (isSat) 0.4f else 0.0f),
+            PropertyFactory.textOpacity(if (isSat) 1.0f else 0.85f),
+        )
+    }
+    for (id in majorPlaceIds) {
+        style.getLayer(id)?.setProperties(
+            PropertyFactory.textColor(if (isSat) "#FFFFFF" else defaultPlaceColor),
+            PropertyFactory.textHaloColor(if (isSat) "#0B0C0E" else defaultHalo),
+            PropertyFactory.textHaloWidth(if (isSat) 2.6f else 1.8f),
+            PropertyFactory.textHaloBlur(if (isSat) 0.4f else 0.0f),
+            PropertyFactory.textOpacity(1.0f),
+        )
+    }
+    style.getLayer(POI_ICON_LAYER_ID)?.setProperties(
+        PropertyFactory.textColor(if (isSat || isNight) "#FFFFFF" else "#11141B"),
+        PropertyFactory.textHaloColor(if (isSat) "#0B0C0E" else if (isNight) "#11141B" else "#F4F5F7"),
+        PropertyFactory.textHaloWidth(if (isSat) 2.0f else 1.4f),
+    )
+}
+
+private fun installSearchPinLayer(style: Style, context: Context) {
+    if (style.getSource(SEARCH_PIN_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(SEARCH_PIN_SOURCE_ID, FeatureCollection.fromFeatures(emptyList<Feature>())))
+    }
+    if (style.getImage(SEARCH_PIN_IMAGE_ID) == null) {
+        style.addImage(SEARCH_PIN_IMAGE_ID, createSearchPinBitmap(context))
+    }
+    if (style.getLayer(SEARCH_PIN_LAYER_ID) == null) {
+        val layer = SymbolLayer(SEARCH_PIN_LAYER_ID, SEARCH_PIN_SOURCE_ID).withProperties(
+            PropertyFactory.iconImage(SEARCH_PIN_IMAGE_ID),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            PropertyFactory.textField(Expression.get("title")),
+            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+            PropertyFactory.textSize(11.5f),
+            PropertyFactory.textOffset(arrayOf(0f, 0.35f)),
+            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+            PropertyFactory.textOptional(true),
+            PropertyFactory.textAllowOverlap(false),
+            PropertyFactory.textIgnorePlacement(false),
+            PropertyFactory.textMaxWidth(10f),
+            PropertyFactory.textColor("#FFFFFF"),
+            PropertyFactory.textHaloColor("#0B0C0E"),
+            PropertyFactory.textHaloWidth(2.0f),
+        )
+        style.addLayer(layer)
+    }
+}
+
+/** Crisp pink teardrop map pin with dark rim and white dot for search results. */
+private fun createSearchPinBitmap(context: Context): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val width = (28f * density).toInt().coerceAtLeast(48)
+    val height = (34f * density).toInt().coerceAtLeast(58)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val cx = width / 2f
+    val r = width * 0.38f
+    val cy = r + 2f * density
+
+    val tipY = height - 2f * density
+    val d = (tipY - cy).coerceAtLeast(r * 1.15f)
+    val betaDeg = Math.toDegrees(kotlin.math.acos((r / d).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+    val circleRect = RectF(cx - r, cy - r, cx + r, cy + r)
+    val pinPath = Path().apply {
+        arcTo(circleRect, 90f + betaDeg, 360f - 2f * betaDeg, true)
+        lineTo(cx, tipY)
+        close()
+    }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = ROUTE_PINK
+    }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.0f * density
+        color = DARK_STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(pinPath, fill)
+    canvas.drawPath(pinPath, stroke)
+
+    val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.WHITE
+    }
+    canvas.drawCircle(cx, cy, r * 0.38f, dot)
+    return bitmap
+}
+
 private fun installPlayerLayer(style: Style, context: Context) {
     if (style.getSource(PLAYER_SOURCE_ID) == null) {
         style.addSource(GeoJsonSource(PLAYER_SOURCE_ID, FeatureCollection.fromFeatures(emptyList<Feature>())))
     }
     if (style.getImage(PLAYER_IMAGE_ID) == null) {
         style.addImage(PLAYER_IMAGE_ID, createPlayerMarkerBitmap(context))
+    }
+    if (style.getImage(PLAYER_CONE_IMAGE_ID) == null) {
+        style.addImage(PLAYER_CONE_IMAGE_ID, createHeadingConeBitmap(context))
+    }
+    if (style.getLayer(PLAYER_ACCURACY_LAYER_ID) == null) {
+        val accuracyLayer = CircleLayer(PLAYER_ACCURACY_LAYER_ID, PLAYER_SOURCE_ID).withProperties(
+            PropertyFactory.circleRadius(24f),
+            PropertyFactory.circleColor("#FF4D9E"),
+            PropertyFactory.circleOpacity(0.14f),
+            PropertyFactory.circleStrokeColor("#FF4D9E"),
+            PropertyFactory.circleStrokeOpacity(0.45f),
+            PropertyFactory.circleStrokeWidth(1.2f),
+            PropertyFactory.circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+            PropertyFactory.visibility(Property.NONE),
+        )
+        style.addLayer(accuracyLayer)
+    }
+    if (style.getLayer(PLAYER_CONE_LAYER_ID) == null) {
+        val coneLayer = SymbolLayer(PLAYER_CONE_LAYER_ID, PLAYER_SOURCE_ID).withProperties(
+            PropertyFactory.iconImage(PLAYER_CONE_IMAGE_ID),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_MAP),
+            PropertyFactory.iconRotate(0f),
+            PropertyFactory.visibility(Property.NONE),
+        )
+        style.addLayer(coneLayer)
     }
     if (style.getLayer(PLAYER_LAYER_ID) == null) {
         val layer = SymbolLayer(PLAYER_LAYER_ID, PLAYER_SOURCE_ID).withProperties(
@@ -988,6 +1519,34 @@ private fun installPlayerLayer(style: Style, context: Context) {
         )
         style.addLayer(layer)
     }
+}
+
+/** Translucent pink radial beam pointing north from bitmap center for Explore heading feedback. */
+private fun createHeadingConeBitmap(context: Context): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (104f * density).toInt().coerceAtLeast(180)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = size / 2f
+    val radius = size * 0.46f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        shader = RadialGradient(
+            center,
+            center,
+            radius,
+            intArrayOf(
+                android.graphics.Color.argb(120, 255, 77, 158),
+                android.graphics.Color.argb(0, 255, 77, 158),
+            ),
+            floatArrayOf(0.08f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+    val rect = RectF(center - radius, center - radius, center + radius, center + radius)
+    // Centered straight up (north = -90 deg), 56 deg field-of-view fan.
+    canvas.drawArc(rect, -118f, 56f, true, paint)
+    return bitmap
 }
 
 /**
