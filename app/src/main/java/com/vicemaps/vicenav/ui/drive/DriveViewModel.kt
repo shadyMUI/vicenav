@@ -71,6 +71,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -93,9 +95,14 @@ import kotlin.math.roundToInt
 class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
     private val themeRepository = ThemeRepository(application)
-    private val geocoder = GeocodingRepository(
-        tilePois = TilePoiSource(fetchTile = { z, x, y -> readMapTile(z, x, y) }),
-    )
+    private val tilePoiSource = TilePoiSource(fetchTile = { z, x, y -> readMapTile(z, x, y) })
+    private val geocoder = GeocodingRepository(tilePois = tilePoiSource)
+    private var prefetchJob: Job? = null
+    private var lastPrefetchTile: Long? = null
+    private var instantSearchJob: Job? = null
+
+    /** Last query whose complete (final) results were published; instant results never replace them. */
+    @Volatile private var lastFinalQuery: String? = null
 
     /** Remote tile path template (`/planet/<version>/{z}/{x}/{y}.pbf`), resolved once per session. */
     @Volatile private var mapTilePathTemplate: String? = null
@@ -213,6 +220,14 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             deviceHeadingTracker.headingDeg.collect { syncDeviceHeading() }
+        }
+
+        // Preload the map places around the user whenever they enter a new tile, so searching is instant.
+        viewModelScope.launch {
+            _uiState
+                .map { state -> state.vehicle?.let { tilePoiSource.tileKeyFor(GeoPoint(it.lat, it.lon)) } }
+                .distinctUntilChanged()
+                .collect { key -> if (key != null) prefetchAround(currentPosition()) }
         }
 
         viewModelScope.launch {
@@ -706,6 +721,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openSearch(openKeyboard: Boolean = true) {
         categorySearchJob?.cancel()
+        prefetchAround(searchAnchor())
         queryFlow.value = ""
         previewSnapshot = null
         navigatingSnapshot = null
@@ -831,6 +847,31 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(navigation = updated)
         }
         queryFlow.value = text
+        showInstantResults(text.trim())
+    }
+
+    /**
+     * Results while typing, with no debounce: places already loaded in memory are matched in a few
+     * milliseconds and shown at once; the complete search (online geocoder, more tiles) follows.
+     */
+    private fun showInstantResults(query: String) {
+        instantSearchJob?.cancel()
+        if (query.length < GeocodingRepository.MIN_QUERY_LENGTH) return
+        val anchor = searchAnchor()
+        instantSearchJob = viewModelScope.launch(Dispatchers.Default) {
+            val hits = tilePoiSource.instantSearch(query, anchor, GeocodingRepository.NEARBY_LIMIT)
+            if (hits.isNotEmpty() && lastFinalQuery != query) {
+                publishSearchResults(query, withUserDistance(hits), final = false)
+            }
+        }
+    }
+
+    /** Loads the map places around [point] ahead of a search (once per tile). */
+    private fun prefetchAround(point: GeoPoint) {
+        val key = tilePoiSource.tileKeyFor(point)
+        if (key == lastPrefetchTile && prefetchJob?.isActive == true) return
+        lastPrefetchTile = key
+        prefetchJob = viewModelScope.launch { tilePoiSource.prefetch(point) }
     }
 
     fun searchQuickCategory(category: QuickSearchCategory, anchorOverride: GeoPoint? = null) {
@@ -1085,6 +1126,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
             if (searching.query.trim() != query) return@update state
+            if (final) lastFinalQuery = query
             // Frame the pins once when they first appear and once more with the final list, not on
             // every partial batch, so the map does not jump while results stream in.
             val reframe = searching.showResultsOnMap && results.isNotEmpty() && results != searching.suggestions &&

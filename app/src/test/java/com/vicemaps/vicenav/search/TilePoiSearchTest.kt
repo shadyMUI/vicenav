@@ -140,6 +140,29 @@ class TilePoiSearchTest {
     }
 
     @Test
+    fun `instant search answers from preloaded tiles only`() = runBlocking {
+        var fetches = 0
+        val source = TilePoiSource(fetchTile = { _, x, y ->
+            fetches++
+            if (x == cx && y == cy) centerTile else null
+        })
+        assertTrue(source.instantSearch("ristorante", center, 10).isEmpty())
+        assertEquals(0, fetches) // instant search never downloads
+
+        source.prefetch(center)
+        val afterPrefetch = fetches
+        assertEquals(listOf("Ristorante", "Fradiavolo Pizzeria"), source.instantSearch("ristorante", center, 10).map { it.title })
+        assertEquals("Grom", source.instantSearch("gro", center, 10).first().title)
+        assertEquals("Fradiavolo Pizzeria", source.instantSearch("fradiavlo", center, 10).first().title)
+        // A typo in the first letters is outside the name index and found by the full scan.
+        assertEquals("Esselunga", source.instantSearch("asselunga", center, 10).first().title)
+        // A misspelt keyword with no matching name falls back to the category.
+        assertEquals(2, source.instantSearch("ristornte", center, 10).size)
+        assertEquals(afterPrefetch, fetches)
+        assertEquals(source.tileKeyFor(center), source.tileKeyFor(GeoPoint(center.lat + 0.0001, center.lon)))
+    }
+
+    @Test
     fun `name matcher scores exact prefix and typo matches`() {
         assertEquals(1.0, PoiNameMatcher.score("grom", "Grom"), 0.0)
         assertTrue(PoiNameMatcher.score("mc donalds", "McDonald's") >= 0.9)

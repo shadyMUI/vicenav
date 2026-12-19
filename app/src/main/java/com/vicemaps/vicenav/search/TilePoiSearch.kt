@@ -238,9 +238,11 @@ object MvtPoiDecoder {
  * like Google Maps. Returns 0 when the name does not match, up to 1 for an exact match.
  */
 object PoiNameMatcher {
-    fun score(query: String, name: String): Double {
-        val q = NearbyCategories.normalize(query)
-        val n = NearbyCategories.normalize(name)
+    fun score(query: String, name: String): Double =
+        scoreNormalized(NearbyCategories.normalize(query), NearbyCategories.normalize(name))
+
+    /** Same as [score] for text already passed through [NearbyCategories.normalize]. */
+    fun scoreNormalized(q: String, n: String): Double {
         if (q.isEmpty() || n.isEmpty()) return 0.0
         if (n == q) return 1.0
         if (n.startsWith(q)) return 0.95
@@ -274,7 +276,11 @@ object PoiNameMatcher {
             else -> 3
         }
         if (allowed == 0) return 0.0
-        if (NearbyCategories.editDistance(token, word) <= allowed) return 0.8
+        if (kotlin.math.abs(token.length - word.length) <= allowed &&
+            NearbyCategories.editDistance(token, word) <= allowed
+        ) {
+            return 0.8
+        }
         // Partially typed word with a typo: compare against the start of the name word.
         if (word.length > token.length) {
             val head = word.substring(0, token.length)
@@ -294,8 +300,14 @@ class TilePoiSource(
     private val fetchTile: suspend (z: Int, x: Int, y: Int) -> ByteArray?,
     private val zoom: Int = TILE_ZOOM,
 ) {
-    private val decoded = object : LinkedHashMap<Long, List<TilePoi>>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, List<TilePoi>>?): Boolean =
+    /**
+     * A decoded tile with its name index: names normalized once at load time and grouped by the
+     * first two letters of each word, so typing searches a few hundred names, not every POI.
+     */
+    private class TileEntry(val pois: List<TilePoi>, val names: Array<String?>, val buckets: Map<String, IntArray>)
+
+    private val decoded = object : LinkedHashMap<Long, TileEntry>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TileEntry>?): Boolean =
             size > MAX_CACHED_TILES
     }
     private val downloadGate = Semaphore(MAX_PARALLEL_DOWNLOADS)
@@ -304,23 +316,113 @@ class TilePoiSource(
      * POIs in the (2 * [ring] + 1)² tiles around [center]. Throws only when no tile at all could
      * be read (offline in an uncached area), so callers can fall back to online geocoders.
      */
-    suspend fun poisAround(center: GeoPoint, ring: Int): List<TilePoi> = coroutineScope {
+    suspend fun poisAround(center: GeoPoint, ring: Int): List<TilePoi> =
+        entriesAround(center, ring).flatMap { it.pois }
+
+    private suspend fun entriesAround(center: GeoPoint, ring: Int): List<TileEntry> = coroutineScope {
+        val tiles = tileCoords(center, ring).map { (tx, ty) -> async { loadTile(tx, ty) } }.awaitAll()
+        if (tiles.all { it == null }) throw IllegalStateException("No map tiles available")
+        tiles.filterNotNull()
+    }
+
+    private fun tileCoords(center: GeoPoint, ring: Int): List<Pair<Int, Int>> {
         val cx = TileMath.tileX(center.lon, zoom)
         val cy = TileMath.tileY(center.lat, zoom)
         val max = (1 shl zoom) - 1
-        val coords = buildList {
+        return buildList {
+            // Centre first so it is fetched before its neighbours.
+            add(cx to cy)
             for (dy in -ring..ring) for (dx in -ring..ring) {
                 val tx = cx + dx
                 val ty = cy + dy
-                if (tx in 0..max && ty in 0..max) add(tx to ty)
+                if ((dx != 0 || dy != 0) && tx in 0..max && ty in 0..max) add(tx to ty)
             }
         }
-        val tiles = coords.map { (tx, ty) -> async { loadTile(tx, ty) } }.awaitAll()
-        if (tiles.all { it == null }) throw IllegalStateException("No map tiles available")
-        tiles.filterNotNull().flatten()
     }
 
-    private suspend fun loadTile(x: Int, y: Int): List<TilePoi>? {
+    /** Tiles around [center] that are already decoded in memory (never touches disk or network). */
+    private fun cachedEntriesAround(center: GeoPoint, ring: Int): List<TileEntry> = synchronized(decoded) {
+        tileCoords(center, ring).mapNotNull { (x, y) -> decoded[(x.toLong() shl 32) or y.toLong()] }
+    }
+
+    /** Key of the tile containing [point]; changes when the user moves into another tile. */
+    fun tileKeyFor(point: GeoPoint): Long =
+        (TileMath.tileX(point.lon, zoom).toLong() shl 32) or TileMath.tileY(point.lat, zoom).toLong()
+
+    /**
+     * Loads and indexes the tiles around [center] ahead of time, like Google Maps preloading the
+     * area you are in, so the first search there is instant. Failures are ignored.
+     */
+    suspend fun prefetch(center: GeoPoint, ring: Int = PREFETCH_RING) {
+        try {
+            entriesAround(center, ring)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Answers [query] from tiles already in memory only, in a few milliseconds, for results that
+     * appear while typing; empty when nothing is loaded yet. Category keywords return that
+     * category; other text returns matching place names (a misspelt keyword falls back to it).
+     */
+    fun instantSearch(query: String, center: GeoPoint, limit: Int): List<PlaceSuggestion> {
+        val entries = cachedEntriesAround(center, NAME_RING)
+        if (entries.isEmpty()) return emptyList()
+        val match = NearbyCategories.match(query)
+        if (match != null && match.exact) return categoryHits(entries, match.categories, center, limit)
+        val names = nameHits(entries, NearbyCategories.normalize(query), center, limit)
+        if (names.isNotEmpty() || match == null) return names.map { it.suggestion }
+        return categoryHits(entries, match.categories, center, limit)
+    }
+
+    private fun categoryHits(
+        entries: List<TileEntry>,
+        categories: List<NearbyPlaceCategory>,
+        center: GeoPoint,
+        limit: Int,
+    ): List<PlaceSuggestion> =
+        entries.asSequence()
+            .flatMap { it.pois.asSequence() }
+            .filter { poi -> categories.any { it.matchesTilePoi(poi) } }
+            .map { it.toSuggestion(center) }
+            .distinctBy { it.id }
+            .sortedBy { it.distanceMeters }
+            .take(limit)
+            .toList()
+
+    private fun nameHits(entries: List<TileEntry>, q: String, center: GeoPoint, limit: Int): List<ScoredSuggestion> {
+        if (q.length < 2) return emptyList()
+        val keys = q.split(' ').filter { it.length >= 2 }.map { it.take(2) }.toSet()
+        fun scan(useIndex: Boolean): List<ScoredSuggestion> {
+            val out = ArrayList<ScoredSuggestion>()
+            for (entry in entries) {
+                val indices: Collection<Int> = if (useIndex) {
+                    keys.flatMapTo(HashSet()) { key -> entry.buckets[key]?.asList().orEmpty() }
+                } else {
+                    entry.names.indices.filter { entry.names[it] != null }
+                }
+                for (i in indices) {
+                    val score = PoiNameMatcher.scoreNormalized(q, entry.names[i] ?: continue)
+                    if (score >= MIN_NAME_SCORE) out.add(ScoredSuggestion(entry.pois[i].toSuggestion(center), score))
+                }
+            }
+            return out
+        }
+        // The index covers names starting like the query; a typo in the first letters needs a full scan.
+        val hits = scan(useIndex = true).ifEmpty { scan(useIndex = false) }
+        return hits
+            .distinctBy { it.suggestion.id }
+            // Strong matches first, then nearest; a weak match far away ranks below.
+            .sortedWith(
+                compareByDescending<ScoredSuggestion> { (it.score * 10).toInt() }
+                    .thenBy { it.suggestion.distanceMeters },
+            )
+            .take(limit)
+    }
+
+    private suspend fun loadTile(x: Int, y: Int): TileEntry? {
         val key = (x.toLong() shl 32) or y.toLong()
         synchronized(decoded) { decoded[key] }?.let { return it }
         val bytes = try {
@@ -330,11 +432,25 @@ class TilePoiSource(
         } catch (_: Exception) {
             null
         } ?: return null
-        val pois = withContext(Dispatchers.Default) {
-            runCatching { MvtPoiDecoder.decode(bytes, zoom, x, y) }.getOrNull()
+        val entry = withContext(Dispatchers.Default) {
+            runCatching { index(MvtPoiDecoder.decode(bytes, zoom, x, y)) }.getOrNull()
         } ?: return null
-        synchronized(decoded) { decoded[key] = pois }
-        return pois
+        synchronized(decoded) { decoded[key] = entry }
+        return entry
+    }
+
+    private fun index(pois: List<TilePoi>): TileEntry {
+        val names = Array(pois.size) { i ->
+            pois[i].name?.let(NearbyCategories::normalize)?.takeIf { it.isNotEmpty() }
+        }
+        val buckets = HashMap<String, MutableList<Int>>()
+        names.forEachIndexed { i, name ->
+            name ?: return@forEachIndexed
+            for (word in name.split(' ')) {
+                if (word.length >= 2) buckets.getOrPut(word.take(2)) { ArrayList() }.add(i)
+            }
+        }
+        return TileEntry(pois, names, buckets.mapValues { (_, list) -> list.distinct().toIntArray() })
     }
 
     /**
@@ -376,22 +492,9 @@ class TilePoiSource(
 
     /** Named places around [center] whose name matches [query] despite typos, best first. */
     suspend fun searchByName(query: String, center: GeoPoint, limit: Int): List<ScoredSuggestion> {
-        val pois = poisAround(center, NAME_RING)
+        val entries = entriesAround(center, NAME_RING)
         return withContext(Dispatchers.Default) {
-            pois.asSequence()
-                .filter { it.name != null }
-                .mapNotNull { poi ->
-                    val score = PoiNameMatcher.score(query, poi.name!!)
-                    if (score < MIN_NAME_SCORE) null else ScoredSuggestion(poi.toSuggestion(center), score)
-                }
-                .distinctBy { it.suggestion.id }
-                // Strong matches first, then nearest; a weak match far away ranks below.
-                .sortedWith(
-                    compareByDescending<ScoredSuggestion> { (it.score * 10).toInt() }
-                        .thenBy { it.suggestion.distanceMeters },
-                )
-                .take(limit)
-                .toList()
+            nameHits(entries, NearbyCategories.normalize(query), center, limit)
         }
     }
 
@@ -399,7 +502,8 @@ class TilePoiSource(
 
     companion object {
         const val TILE_ZOOM = 14
-        private const val MAX_CACHED_TILES = 80
+        private const val MAX_CACHED_TILES = 50
+        private const val PREFETCH_RING = 1
         private const val MAX_PARALLEL_DOWNLOADS = 6
         private const val MIN_CATEGORY_RESULTS = 12
         private const val NAME_RING = 1
