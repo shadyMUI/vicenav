@@ -35,6 +35,10 @@ enum class QuickSearchCategory(
 /**
  * A generic search term ("ristorante", "farmacia"...) mapped to an OSM category query that is
  * searched near the user, and to the icon shown on the place card.
+ *
+ * @property tileSubclasses OpenMapTiles `poi.subclass` values matched in the map tiles
+ * @property tileClasses OpenMapTiles `poi.class` values matched in the map tiles (opt-in, broader)
+ * @property nameHint when set, a tile POI must also contain this text in its name ("pizz", "sushi")
  */
 data class NearbyPlaceCategory(
     val label: String,
@@ -42,6 +46,28 @@ data class NearbyPlaceCategory(
     val osmTag: String,
     val iconId: String,
     val useTagQuery: Boolean = true,
+    val tileSubclasses: Set<String> = setOf(osmTag.substringAfter(':')),
+    val tileClasses: Set<String> = emptySet(),
+    val nameHint: String? = null,
+) {
+    fun matchesTilePoi(poi: TilePoi): Boolean {
+        if (poi.subclass !in tileSubclasses && poi.className !in tileClasses) return false
+        val hint = nameHint ?: return true
+        val name = poi.name ?: return false
+        return NearbyCategories.normalize(name).replace(" ", "").contains(hint)
+    }
+}
+
+/**
+ * How a typed query resolved to nearby categories.
+ *
+ * @property alias the keyword that matched (the corrected spelling when [exact] is false)
+ * @property exact false when the match needed typo correction, so the text may also be a place name
+ */
+data class CategoryMatch(
+    val categories: List<NearbyPlaceCategory>,
+    val alias: String,
+    val exact: Boolean,
 )
 
 /**
@@ -70,32 +96,120 @@ object NearbyCategories {
         "the", "best", "open", "now", "find", "search",
     )
 
-    private val restaurant = NearbyPlaceCategory("Ristorante", "restaurant", "amenity:restaurant", "poi_restaurant")
-    private val pizzeria = NearbyPlaceCategory("Pizzeria", "pizzeria", "amenity:restaurant", "poi_restaurant", useTagQuery = false)
-    private val fastFood = NearbyPlaceCategory("Fast food", "fast food", "amenity:fast_food", "poi_fastfood")
+    private val restaurant = NearbyPlaceCategory(
+        "Ristorante", "restaurant", "amenity:restaurant", "poi_restaurant",
+        tileSubclasses = setOf("restaurant", "food_court"),
+    )
+    private val pizzeria = NearbyPlaceCategory(
+        "Pizzeria", "pizzeria", "amenity:restaurant", "poi_restaurant", useTagQuery = false,
+        tileSubclasses = setOf("restaurant", "fast_food"), nameHint = "pizz",
+    )
+    private val sushi = NearbyPlaceCategory(
+        "Sushi", "sushi", "amenity:restaurant", "poi_restaurant", useTagQuery = false,
+        tileSubclasses = setOf("restaurant", "fast_food"), nameHint = "sushi",
+    )
+    private val kebab = NearbyPlaceCategory(
+        "Kebab", "kebab", "amenity:fast_food", "poi_fastfood", useTagQuery = false,
+        tileSubclasses = setOf("restaurant", "fast_food"), nameHint = "kebab",
+    )
+    private val burger = NearbyPlaceCategory(
+        "Hamburger", "burger", "amenity:fast_food", "poi_fastfood", useTagQuery = false,
+        tileSubclasses = setOf("restaurant", "fast_food"), nameHint = "burger",
+    )
+    private val fastFood = NearbyPlaceCategory(
+        "Fast food", "fast food", "amenity:fast_food", "poi_fastfood",
+        tileSubclasses = setOf("fast_food", "food_court"),
+    )
     private val bar = NearbyPlaceCategory("Bar", "bar", "amenity:bar", "poi_bar")
     private val pub = NearbyPlaceCategory("Pub", "pub", "amenity:pub", "poi_bar")
+    private val nightclub = NearbyPlaceCategory("Discoteca", "nightclub", "amenity:nightclub", "poi_bar")
     private val cafe = NearbyPlaceCategory("Caffetteria", "cafe", "amenity:cafe", "poi_cafe")
     private val iceCream = NearbyPlaceCategory("Gelateria", "ice cream", "amenity:ice_cream", "poi_cafe")
-    private val bakery = NearbyPlaceCategory("Panetteria", "bakery", "shop:bakery", "poi_bakery")
-    private val hotel = NearbyPlaceCategory("Hotel", "hotel", "tourism:hotel", "poi_place")
+    private val bakery = NearbyPlaceCategory(
+        "Panetteria", "bakery", "shop:bakery", "poi_bakery",
+        tileSubclasses = setOf("bakery", "pastry", "confectionery"),
+    )
+    private val hotel = NearbyPlaceCategory(
+        "Hotel", "hotel", "tourism:hotel", "poi_place",
+        tileSubclasses = setOf("hotel", "motel", "guest_house", "hostel"),
+    )
     private val fuel = NearbyPlaceCategory("Benzinaio", "fuel", "amenity:fuel", "poi_fuel")
     private val evCharging = NearbyPlaceCategory("Ricarica EV", "charging station", "amenity:charging_station", "poi_ev")
     private val carWash = NearbyPlaceCategory("Autolavaggio", "car wash", "amenity:car_wash", "poi_wash")
     private val parking = NearbyPlaceCategory("Parcheggio", "parking", "amenity:parking", "poi_parking")
     private val repair = NearbyPlaceCategory("Officina", "car repair", "shop:car_repair", "poi_repair")
-    private val pharmacy = NearbyPlaceCategory("Farmacia", "pharmacy", "amenity:pharmacy", "poi_hospital")
-    private val hospital = NearbyPlaceCategory("Ospedale", "hospital", "amenity:hospital", "poi_hospital")
-    private val supermarket = NearbyPlaceCategory("Supermercato", "supermarket", "shop:supermarket", "poi_shop")
+    private val pharmacy = NearbyPlaceCategory(
+        "Farmacia", "pharmacy", "amenity:pharmacy", "poi_hospital",
+        tileSubclasses = setOf("pharmacy", "chemist"),
+    )
+    private val hospital = NearbyPlaceCategory(
+        "Ospedale", "hospital", "amenity:hospital", "poi_hospital",
+        tileSubclasses = setOf("hospital", "clinic"),
+    )
+    private val doctors = NearbyPlaceCategory(
+        "Medico", "doctors", "amenity:doctors", "poi_hospital",
+        tileSubclasses = setOf("doctors", "clinic"),
+    )
+    private val dentist = NearbyPlaceCategory("Dentista", "dentist", "amenity:dentist", "poi_hospital")
+    private val vet = NearbyPlaceCategory("Veterinario", "veterinary", "amenity:veterinary", "poi_hospital")
+    private val supermarket = NearbyPlaceCategory(
+        "Supermercato", "supermarket", "shop:supermarket", "poi_shop",
+        tileSubclasses = setOf("supermarket", "convenience"),
+    )
+    private val greengrocer = NearbyPlaceCategory("Fruttivendolo", "greengrocer", "shop:greengrocer", "poi_shop")
+    private val butcher = NearbyPlaceCategory("Macelleria", "butcher", "shop:butcher", "poi_shop")
     private val tobacco = NearbyPlaceCategory("Tabaccheria", "tobacco", "shop:tobacco", "poi_shop")
+    private val newsagent = NearbyPlaceCategory(
+        "Edicola", "newsagent", "shop:newsagent", "poi_shop",
+        tileSubclasses = setOf("newsagent", "kiosk"),
+    )
+    private val clothes = NearbyPlaceCategory("Abbigliamento", "clothes", "shop:clothes", "poi_clothes")
+    private val shoes = NearbyPlaceCategory("Calzature", "shoes", "shop:shoes", "poi_shoes")
+    private val electronics = NearbyPlaceCategory("Elettronica", "electronics", "shop:electronics", "poi_electronics")
+    private val phoneShop = NearbyPlaceCategory("Telefonia", "mobile phone", "shop:mobile_phone", "poi_phone")
+    private val books = NearbyPlaceCategory("Libreria", "books", "shop:books", "poi_shop")
+    private val hardware = NearbyPlaceCategory(
+        "Ferramenta", "hardware", "shop:hardware", "poi_shop",
+        tileSubclasses = setOf("hardware", "doityourself"),
+    )
+    private val florist = NearbyPlaceCategory("Fiorista", "florist", "shop:florist", "poi_shop")
+    private val optician = NearbyPlaceCategory("Ottico", "optician", "shop:optician", "poi_shop")
+    private val laundry = NearbyPlaceCategory(
+        "Lavanderia", "laundry", "shop:laundry", "poi_shop",
+        tileSubclasses = setOf("laundry", "dry_cleaning"),
+    )
     private val hairdresser = NearbyPlaceCategory("Parrucchiere", "hairdresser", "shop:hairdresser", "poi_barber")
     private val bank = NearbyPlaceCategory("Banca", "bank", "amenity:bank", "poi_bank")
     private val atm = NearbyPlaceCategory("Bancomat", "atm", "amenity:atm", "poi_bank")
     private val police = NearbyPlaceCategory("Polizia", "police", "amenity:police", "poi_police")
-    private val gym = NearbyPlaceCategory("Palestra", "gym", "leisure:fitness_centre", "poi_gym")
+    private val gym = NearbyPlaceCategory(
+        "Palestra", "gym", "leisure:fitness_centre", "poi_gym",
+        tileSubclasses = setOf("fitness_centre", "fitness", "sports_centre"),
+    )
     private val cinema = NearbyPlaceCategory("Cinema", "cinema", "amenity:cinema", "poi_cinema")
     private val theatre = NearbyPlaceCategory("Teatro", "theatre", "amenity:theatre", "poi_theatre")
-    private val train = NearbyPlaceCategory("Stazione", "train station", "railway:station", "poi_train")
+    private val museum = NearbyPlaceCategory(
+        "Museo", "museum", "tourism:museum", "poi_place",
+        tileSubclasses = setOf("museum", "gallery"),
+    )
+    private val park = NearbyPlaceCategory(
+        "Parco", "park", "leisure:park", "poi_place",
+        tileSubclasses = setOf("park", "garden"),
+    )
+    private val church = NearbyPlaceCategory(
+        "Chiesa", "church", "amenity:place_of_worship", "poi_place",
+        tileClasses = setOf("place_of_worship"),
+    )
+    private val school = NearbyPlaceCategory(
+        "Scuola", "school", "amenity:school", "poi_place",
+        tileSubclasses = setOf("school", "kindergarten"),
+    )
+    private val toilets = NearbyPlaceCategory("Bagni pubblici", "toilets", "amenity:toilets", "poi_place")
+    private val train = NearbyPlaceCategory(
+        "Stazione", "train station", "railway:station", "poi_train",
+        tileSubclasses = setOf("station", "halt"),
+    )
+    private val busStop = NearbyPlaceCategory("Fermata autobus", "bus stop", "highway:bus_stop", "poi_transit")
     private val post = NearbyPlaceCategory("Ufficio postale", "post office", "amenity:post_office", "poi_place")
 
     private val aliases: Map<String, List<NearbyPlaceCategory>> = buildMap {
@@ -107,34 +221,59 @@ object NearbyCategories {
 
         add(restaurant, "ristorante", "ristoranti", "restaurant", "restaurants", "trattoria", "trattorie", "osteria", "osterie")
         add(pizzeria, "pizzeria", "pizzerie", "pizza", "pizze")
+        add(sushi, "sushi", "giapponese", "ristorante giapponese")
+        add(kebab, "kebab", "kebap", "doner")
+        add(burger, "hamburger", "hamburgeria", "burger")
         add(fastFood, "fast food", "fastfood")
         add(listOf(bar, cafe, pub), "bar", "bars")
-        add(pub, "pub", "birreria", "birrerie")
+        add(pub, "pub", "birreria", "birrerie", "birra")
+        add(nightclub, "discoteca", "discoteche", "nightclub", "locale notturno")
         add(cafe, "caffe", "caffetteria", "cafe", "coffee")
         add(iceCream, "gelateria", "gelaterie", "gelato", "gelati", "ice cream")
         add(bakery, "panetteria", "panetterie", "panificio", "forno", "pasticceria", "pasticcerie", "bakery")
-        add(hotel, "hotel", "albergo", "alberghi", "b&b", "bed and breakfast")
+        add(hotel, "hotel", "albergo", "alberghi", "b&b", "bed and breakfast", "ostello", "dormire", "pernottare")
         add(
             fuel,
             "benzinaio", "benzinai", "benzina", "carburante", "distributore", "distributori",
-            "fuel", "gas station", "stazione di servizio",
+            "fuel", "gas station", "stazione di servizio", "gasolio",
         )
         add(evCharging, "ricarica", "ricarica ev", "colonnina", "colonnine", "colonnina elettrica", "charging station")
         add(carWash, "autolavaggio", "lavaggio auto", "car wash")
-        add(parking, "parcheggio", "parcheggi", "parking")
-        add(repair, "officina", "officine", "autofficina", "meccanico", "meccanici", "car repair")
-        add(pharmacy, "farmacia", "farmacie", "pharmacy")
+        add(parking, "parcheggio", "parcheggi", "parking", "posteggio")
+        add(repair, "officina", "officine", "autofficina", "meccanico", "meccanici", "car repair", "gommista")
+        add(pharmacy, "farmacia", "farmacie", "pharmacy", "parafarmacia")
         add(hospital, "ospedale", "ospedali", "hospital", "pronto soccorso")
+        add(doctors, "medico", "medici", "dottore", "ambulatorio", "clinica", "doctor")
+        add(dentist, "dentista", "dentisti", "dentist")
+        add(vet, "veterinario", "veterinari")
         add(supermarket, "supermercato", "supermercati", "supermarket", "alimentari", "minimarket", "market")
-        add(tobacco, "tabaccheria", "tabaccherie", "tabaccaio", "tabacchi", "tobacco")
+        add(greengrocer, "fruttivendolo", "frutta e verdura")
+        add(butcher, "macelleria", "macellerie", "macellaio")
+        add(tobacco, "tabaccheria", "tabaccherie", "tabaccaio", "tabacchi", "tobacco", "sigarette")
+        add(newsagent, "edicola", "edicole", "giornalaio")
+        add(clothes, "abbigliamento", "vestiti", "negozio di vestiti", "clothes")
+        add(shoes, "scarpe", "calzature", "shoes")
+        add(electronics, "elettronica", "electronics")
+        add(phoneShop, "telefonia", "cellulari", "negozio telefoni")
+        add(books, "libreria", "librerie", "bookshop")
+        add(hardware, "ferramenta", "bricolage", "fai da te")
+        add(florist, "fiorista", "fioraio")
+        add(optician, "ottico", "ottica", "occhiali")
+        add(laundry, "lavanderia", "lavanderie", "laundry")
         add(hairdresser, "parrucchiere", "parrucchieri", "barbiere", "hairdresser")
         add(bank, "banca", "banche", "bank")
-        add(atm, "bancomat", "atm")
-        add(police, "polizia", "carabinieri", "police")
-        add(gym, "palestra", "palestre", "gym")
+        add(atm, "bancomat", "atm", "prelievo")
+        add(police, "polizia", "carabinieri", "police", "questura")
+        add(gym, "palestra", "palestre", "gym", "fitness")
         add(cinema, "cinema")
         add(theatre, "teatro", "teatri", "theatre", "theater")
+        add(museum, "museo", "musei", "museum")
+        add(park, "parco", "parchi", "giardini pubblici", "park")
+        add(church, "chiesa", "chiese", "church", "moschea", "luogo di culto")
+        add(school, "scuola", "scuole", "school", "asilo")
+        add(toilets, "bagni pubblici", "toilette", "wc", "toilet")
         add(train, "stazione", "stazioni", "stazione ferroviaria", "treno", "treni", "train station")
+        add(busStop, "fermata autobus", "fermata bus", "fermate autobus", "bus stop")
         add(post, "posta", "poste", "ufficio postale", "post office")
 
         // Keyword groups: one search shows several kinds of nearby places, like Google Maps.
@@ -144,34 +283,59 @@ object NearbyCategories {
             "ristorazione", "cibo e bevande",
         )
         add(listOf(restaurant, fastFood), "take away", "takeaway", "asporto", "cibo veloce")
-        add(listOf(cinema, theatre, gym, bar, pub), "svago", "divertimento", "tempo libero", "vita notturna", "cosa fare")
-        add(listOf(pharmacy, hospital), "salute", "sanita", "medico", "medici", "cure")
+        add(listOf(bar, pub, nightclub), "vita notturna", "aperitivo", "drink")
+        add(listOf(cinema, theatre, museum, gym, bar, pub), "svago", "divertimento", "tempo libero", "cosa fare")
+        add(listOf(museum, park, church, theatre), "turismo", "attrazioni", "da visitare", "monumenti")
+        add(listOf(pharmacy, hospital, doctors, dentist), "salute", "sanita", "cure")
         add(
-            listOf(supermarket, bakery, tobacco, hairdresser),
-            "shopping", "negozi", "negozio", "spesa", "acquisti", "fare la spesa",
+            listOf(supermarket, bakery, clothes, shoes, electronics, tobacco),
+            "shopping", "negozi", "negozio", "acquisti",
         )
+        add(listOf(supermarket, greengrocer, butcher, bakery), "spesa", "fare la spesa")
         add(listOf(fuel, evCharging, parking, repair, carWash), "auto", "macchina", "automobile", "veicolo", "servizi auto")
-        add(listOf(train, fuel, parking, evCharging), "trasporti", "trasporto", "muoversi", "viaggio", "viaggi")
+        add(listOf(train, busStop, fuel, parking), "trasporti", "trasporto", "muoversi", "viaggio", "viaggi")
         add(listOf(bank, atm, post, pharmacy, police), "servizi", "servizi utili")
         add(listOf(cafe, bakery, iceCream), "colazione", "dolci", "dolce", "pausa caffe")
-        add(listOf(hotel, restaurant, bar), "turismo", "vacanza", "weekend")
+        add(listOf(hotel, restaurant, bar), "vacanza", "weekend")
+    }
+
+    /** Resolves [query] to nearby categories, noting whether typo correction was needed. */
+    fun match(query: String): CategoryMatch? {
+        val norm = normalize(query)
+        if (norm.isEmpty()) return null
+        aliases[norm]?.let { return CategoryMatch(it, norm, exact = true) }
+        val stripped = stripFillers(stripProximity(norm))
+        if (stripped.isEmpty()) return null
+        aliases[stripped]?.let { return CategoryMatch(it, stripped, exact = true) }
+        return fuzzyMatch(stripped)?.let { (alias, categories) -> CategoryMatch(categories, alias, exact = false) }
     }
 
     /** Returns every nearby category matching [query] (groups can include several), or empty. */
-    fun forQueryAll(query: String): List<NearbyPlaceCategory> {
-        val norm = normalize(query)
-        if (norm.isEmpty()) return emptyList()
-        aliases[norm]?.let { return it }
-        val stripped = stripFillers(stripProximity(norm))
-        if (stripped.isNotEmpty()) {
-            aliases[stripped]?.let { return it }
-            fuzzyMatch(stripped)?.let { return it }
-        }
-        return emptyList()
-    }
+    fun forQueryAll(query: String): List<NearbyPlaceCategory> = match(query)?.categories.orEmpty()
 
     /** Primary nearby category for a generic query, or `null` for a specific search term. */
     fun forQuery(query: String): NearbyPlaceCategory? = forQueryAll(query).firstOrNull()
+
+    /**
+     * Autocomplete for categories while typing ("ris" → "Ristorante", "Ristorazione"), shown as
+     * "search nearby" rows above the places, like Google Maps. A typo-corrected keyword is offered
+     * as well. Empty when the text already is a keyword.
+     */
+    fun suggestionsFor(query: String, max: Int = 3): List<String> {
+        val norm = stripProximity(normalize(query))
+        if (norm.length < 2 || aliases.containsKey(norm)) return emptyList()
+        val seen = HashSet<List<NearbyPlaceCategory>>()
+        val out = ArrayList<String>()
+        fun offer(alias: String, categories: List<NearbyPlaceCategory>) {
+            if (out.size < max && seen.add(categories)) out.add(alias.replaceFirstChar { it.uppercase() })
+        }
+        aliases.entries
+            .filter { it.key.startsWith(norm) }
+            .sortedWith(compareBy<Map.Entry<String, List<NearbyPlaceCategory>>> { it.key.length }.thenBy { it.key })
+            .forEach { offer(it.key, it.value) }
+        if (norm.length >= 4) fuzzyMatch(stripFillers(norm))?.let { (alias, categories) -> offer(alias, categories) }
+        return out
+    }
 
     private fun stripProximity(normalized: String): String {
         var current = normalized
@@ -198,22 +362,22 @@ object NearbyCategories {
      * Tolerates small typos: aliases up to 4 characters must match exactly, 5-7 characters allow
      * one edit, 8-13 allow two edits and longer ones three. Longest matching alias wins on ties.
      */
-    private fun fuzzyMatch(text: String): List<NearbyPlaceCategory>? {
+    private fun fuzzyMatch(text: String): Pair<String, List<NearbyPlaceCategory>>? {
         var bestDistance = Int.MAX_VALUE
-        var bestKeyLength = 0
+        var bestKey: String? = null
         var best: List<NearbyPlaceCategory>? = null
         for ((key, categories) in aliases) {
             val allowed = allowedTypos(key.length)
             if (allowed == 0 || abs(key.length - text.length) > allowed) continue
             val distance = editDistance(text, key)
             if (distance > allowed) continue
-            if (distance < bestDistance || (distance == bestDistance && key.length > bestKeyLength)) {
+            if (distance < bestDistance || (distance == bestDistance && key.length > (bestKey?.length ?: 0))) {
                 bestDistance = distance
-                bestKeyLength = key.length
+                bestKey = key
                 best = categories
             }
         }
-        return best
+        return if (bestKey != null && best != null) bestKey to best else null
     }
 
     private fun allowedTypos(length: Int): Int = when {
@@ -269,6 +433,7 @@ class GeocodingRepository(
     private val endpoint: HttpUrl = "https://photon.komoot.io/api/".toHttpUrl(),
     private val reverseEndpoint: HttpUrl = "https://photon.komoot.io/reverse".toHttpUrl(),
     private val nominatim: NominatimClient = NominatimClient(client),
+    private val tilePois: TilePoiSource? = null,
 ) {
     private val photonClient: OkHttpClient = client.newBuilder()
         .connectTimeout(PHOTON_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -339,7 +504,7 @@ class GeocodingRepository(
         limit: Int = NEARBY_LIMIT,
     ): List<PlaceSuggestion> {
         val grouped = NearbyCategories.forQueryAll(category.label)
-        if (grouped.size > 1) return searchNearbyCategories(grouped, near, limit)
+        if (grouped.isNotEmpty()) return searchNearbyCategories(grouped, near, limit)
         val primary = searchNearby(
             query = category.primaryQuery,
             osmTag = category.primaryOsmTag,
@@ -373,6 +538,10 @@ class GeocodingRepository(
         onPartial: suspend (List<PlaceSuggestion>) -> Unit = {},
     ): List<PlaceSuggestion> {
         if (near == null || categories.isEmpty()) return emptyList()
+        searchTiles(categories, near, limit, onPartial)?.let { found ->
+            onPartial(found)
+            return found
+        }
         val perCategoryLimit = (limit / categories.size + 2).coerceIn(4, 8)
         val batches = mutableListOf<List<PlaceSuggestion>>()
         var started = 0
@@ -425,7 +594,11 @@ class GeocodingRepository(
         useTagQuery: Boolean = true,
         searchRadii: List<Double>? = null,
         onPartial: (suspend (List<PlaceSuggestion>) -> Unit)? = null,
+        category: NearbyPlaceCategory? = null,
     ): List<PlaceSuggestion> {
+        if (near != null && category != null) {
+            searchTiles(listOf(category), near, limit, onPartial ?: {})?.let { return it }
+        }
         if (near != null && osmTag != null && useTagQuery) {
             val tagResults = try {
                 nominatim.searchCategory(
@@ -470,6 +643,42 @@ class GeocodingRepository(
             return sortNearby(NominatimClient.mergeCategoryResults(listOf(primary, backup), limit), near)
         }
         return sortNearby(primary, near)
+    }
+
+    /**
+     * Every place of [categories] drawn on the map around [near] (read from the map tiles), or
+     * `null` when the tiles are unavailable or hold none, so the caller falls back to Nominatim.
+     */
+    private suspend fun searchTiles(
+        categories: List<NearbyPlaceCategory>,
+        near: GeoPoint,
+        limit: Int,
+        onPartial: suspend (List<PlaceSuggestion>) -> Unit,
+    ): List<PlaceSuggestion>? {
+        val source = tilePois ?: return null
+        return try {
+            source.searchCategories(categories, near, limit, onPartial = onPartial).ifEmpty { null }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Nearby map places whose name matches [query] despite typos ("fradiavlo" → Fradiavolo),
+     * best match first. Empty when the map tiles are unavailable.
+     */
+    suspend fun searchPlaceNames(query: String, near: GeoPoint, limit: Int = NAME_LIMIT): List<TilePoiSource.ScoredSuggestion> {
+        val source = tilePois ?: return emptyList()
+        if (NearbyCategories.normalize(query).length < MIN_QUERY_LENGTH) return emptyList()
+        return try {
+            source.searchByName(query, near, limit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /** Reverse geocodes a map coordinate (used for long-press destination selection). */
@@ -569,7 +778,8 @@ class GeocodingRepository(
     companion object {
         const val MIN_QUERY_LENGTH = 3
         const val DEFAULT_LIMIT = 6
-        const val NEARBY_LIMIT = 40
+        const val NEARBY_LIMIT = 60
+        const val NAME_LIMIT = 8
         const val NEARBY_RADIUS_METERS = 30_000.0
         private const val MIN_CATEGORY_RESULTS = 3
         private const val CATEGORY_MERGE_THRESHOLD = 8

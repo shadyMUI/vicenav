@@ -29,15 +29,21 @@ class NominatimClient(
     private val reverseEndpoint: HttpUrl = "https://nominatim.openstreetmap.org/reverse".toHttpUrl(),
 ) {
     /**
-     * Free-text search. With [near], results inside a [SEARCH_RADIUS_METERS] box are preferred
-     * and sorted by distance; if that box has nothing, the search is repeated worldwide.
+     * Free-text search. With [near], two lookups are combined: towns and cities matching the text
+     * anywhere (so "Trento" finds the city, not a local bus stop named Trento), then the places
+     * inside a [SEARCH_RADIUS_METERS] box sorted by distance (so "via Roma" is the nearby one).
      */
     suspend fun search(query: String, near: GeoPoint?, limit: Int): List<PlaceSuggestion> {
-        if (near != null) {
-            val local = fetch(buildSearchUrl(query, near, SEARCH_RADIUS_METERS, bounded = true, limit = limit), near)
-            if (local.isNotEmpty()) return local.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+        if (near == null) return fetch(buildSearchUrl(query, null, null, bounded = false, limit = limit), null)
+        val local = fetchParsed(buildSearchUrl(query, near, SEARCH_RADIUS_METERS, bounded = true, limit = limit), near)
+        val wide = try {
+            fetchParsed(buildSearchUrl(query, near, SEARCH_RADIUS_METERS, bounded = false, limit = limit), near)
+        } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
         }
-        return fetch(buildSearchUrl(query, near, null, bounded = false, limit = limit), near)
+        return mergeTextResults(local, wide, limit)
     }
 
     /**
@@ -142,6 +148,23 @@ class NominatimClient(
         private const val METERS_PER_DEGREE_LAT = 111_320.0
         private const val MIN_INTERVAL_MILLIS = 1_100L
 
+        /** Settlements and larger areas (city, town, county...) in Nominatim `place_rank` terms. */
+        private const val MAX_SETTLEMENT_PLACE_RANK = 16
+
+        /** Towns from the wide lookup first, then local places nearest first, then the rest. */
+        internal fun mergeTextResults(
+            local: List<NominatimParser.Parsed>,
+            wide: List<NominatimParser.Parsed>,
+            limit: Int,
+        ): List<PlaceSuggestion> {
+            val settlements = wide.filter { (it.placeRank ?: Int.MAX_VALUE) <= MAX_SETTLEMENT_PLACE_RANK }
+            val nearby = local.sortedBy { it.suggestion.distanceMeters ?: Double.MAX_VALUE }
+            return (settlements + nearby + wide)
+                .map { it.suggestion }
+                .distinctBy { it.id }
+                .take(limit)
+        }
+
         /** Converts a Photon-style `key:value` tag into a Nominatim `[key=value]` query. */
         internal fun tagQueryFor(osmTag: String?): String? {
             if (osmTag.isNullOrBlank()) return null
@@ -221,6 +244,7 @@ object NominatimParser {
         val suggestion: PlaceSuggestion,
         val osmTag: String,
         val hasExplicitName: Boolean = true,
+        val placeRank: Int? = null,
     )
 
     fun parse(body: String, near: GeoPoint? = null): List<Parsed> =
@@ -272,6 +296,7 @@ object NominatimParser {
             ),
             osmTag = osmTagKey,
             hasExplicitName = !name.isNullOrBlank(),
+            placeRank = placeRank,
         )
     }
 
@@ -316,6 +341,7 @@ internal data class NominatimPlace(
     val type: String? = null,
     val name: String? = null,
     @SerialName("display_name") val displayName: String? = null,
+    @SerialName("place_rank") val placeRank: Int? = null,
     val address: NominatimAddress = NominatimAddress(),
 )
 

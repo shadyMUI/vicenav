@@ -36,6 +36,10 @@ sealed interface NavigationUiState {
         val sortByDistance: Boolean = false,
         /** When true, search results are displayed as tappable pins on the map instead of a dropdown list. */
         val showResultsOnMap: Boolean = false,
+        /** Category keywords offered while typing ("ris" → "Ristorante"), searched nearby on tap. */
+        val categorySuggestions: List<String> = emptyList(),
+        /** Point the current results were searched around (the vehicle or the area shown on the map). */
+        val searchAnchor: GeoPoint? = null,
     ) : NavigationUiState
 
     /**

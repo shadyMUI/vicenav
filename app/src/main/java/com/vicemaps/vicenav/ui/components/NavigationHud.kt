@@ -63,6 +63,7 @@ import com.vicemaps.vicenav.config.SavedPlaceKind
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
 import com.vicemaps.vicenav.routing.TravelMode
+import com.vicemaps.vicenav.search.GeocodingRepository
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.ui.drive.NavigationUiState
@@ -416,6 +417,7 @@ fun SearchResultsDropdown(
     onRemoveSavedPlace: (String) -> Unit = {},
     onSelectAlongRouteCategory: (QuickSearchCategory) -> Unit = {},
     onShowOnMap: (() -> Unit)? = null,
+    onSelectCategorySuggestion: (String) -> Unit = {},
 ) {
     val showRecents = searching.query.isBlank() && searching.activeCategory == null
     Column(
@@ -427,6 +429,12 @@ fun SearchResultsDropdown(
             .heightIn(max = 380.dp)
             .verticalScroll(rememberScrollState()),
     ) {
+        if (!showRecents && searching.activeCategory == null && searching.categorySuggestions.isNotEmpty()) {
+            searching.categorySuggestions.forEach { label ->
+                CategorySuggestionRow(label = label, onClick = { onSelectCategorySuggestion(label) })
+                RowDivider()
+            }
+        }
         when {
             showRecents && searching.addStopDuringNavigation -> {
                 Text(
@@ -526,7 +534,7 @@ fun SearchResultsDropdown(
                     searching.suggestions.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
                 } else {
                     searching.suggestions
-                }.take(40)
+                }.take(GeocodingRepository.NEARBY_LIMIT)
                 shown.forEachIndexed { index, suggestion ->
                     SuggestionRow(
                         suggestion = suggestion,
@@ -539,6 +547,44 @@ fun SearchResultsDropdown(
             searching.noResults -> StatusRow("Nessun risultato trovato")
             else -> StatusRow("Continua a scrivere per cercare...")
         }
+    }
+}
+
+/** "Search nearby" row for a category keyword, like the Google Maps autocomplete. */
+@Composable
+private fun CategorySuggestionRow(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) { drawSearchGlyph(HudStyle.Pink) }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            color = HudStyle.Text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = ViceSans,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "NELLE VICINANZE",
+            color = HudStyle.Muted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = ViceSans,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+        )
     }
 }
 

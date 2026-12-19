@@ -136,9 +136,24 @@ object OfflineMapServer {
             val root = json.parseToJsonElement(raw).jsonObject
             val tiles = root["tiles"]?.jsonArray ?: return null
             val url = tiles.firstOrNull()?.jsonPrimitive?.content ?: return null
-            val path = if (url.startsWith(REMOTE)) url.removePrefix(REMOTE) else url.substringAfter("://").substringAfter('/')
-            if (path.startsWith("planet")) "/$path" else "/planet/$path"
+            tilePathFromUrl(url)
         }.getOrNull()
+    }
+
+    /**
+     * Server path of a TileJSON tile URL, the same path the map requests through this proxy
+     * (`https://tiles.openfreemap.org/planet/<v>/{z}/{x}/{y}.pbf` → `/planet/<v>/{z}/{x}/{y}.pbf`),
+     * so downloaded tiles land where the map reads them.
+     */
+    internal fun tilePathFromUrl(url: String): String {
+        val path = if (url.startsWith(REMOTE)) {
+            url.removePrefix(REMOTE)
+        } else if (url.contains("://")) {
+            "/" + url.substringAfter("://").substringAfter('/')
+        } else {
+            url
+        }.let { if (it.startsWith("/")) it else "/$it" }
+        return if (path.startsWith("/planet/")) path else "/planet$path"
     }
 
     /** Downloads [path] into the disk cache (no-op when already cached). */
@@ -154,6 +169,7 @@ object OfflineMapServer {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return false
             val bytes = response.body?.bytes() ?: return false
+            if (bytes.isEmpty()) return false
             file.parentFile?.mkdirs()
             file.writeBytes(bytes)
             return true

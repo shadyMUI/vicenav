@@ -40,6 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -246,6 +249,8 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onDownloadOfflineArea = viewModel::downloadOfflineArea,
                 onDeleteOfflineRegion = viewModel::deleteOfflineRegion,
                 onToggleSortByDistance = viewModel::toggleSortByDistance,
+                onSearchThisArea = viewModel::searchThisArea,
+                onSelectCategorySuggestion = viewModel::selectCategorySuggestion,
             ),
         )
     }
@@ -299,6 +304,8 @@ class DriveActions(
     val onDownloadOfflineArea: (GeoPoint) -> Unit,
     val onDeleteOfflineRegion: (String) -> Unit,
     val onToggleSortByDistance: () -> Unit,
+    val onSearchThisArea: () -> Unit = {},
+    val onSelectCategorySuggestion: (String) -> Unit = {},
 )
 
 /**
@@ -507,6 +514,9 @@ fun DriveScreen(
                 is NavigationUiState.Searching -> SearchingOverlay(
                     state = state,
                     searching = nav,
+                    mapController = mapController,
+                    onSearchThisArea = actions.onSearchThisArea,
+                    onSelectCategorySuggestion = actions.onSelectCategorySuggestion,
                     recents = state.recentDestinations,
                     savedPlaces = state.savedPlaces,
                     isLandscape = isLandscape,
@@ -756,6 +766,9 @@ private fun ExploreOverlay(
 private fun SearchingOverlay(
     state: DriveUiState,
     searching: NavigationUiState.Searching,
+    mapController: MapController,
+    onSearchThisArea: () -> Unit,
+    onSelectCategorySuggestion: (String) -> Unit,
     recents: List<RecentDestination>,
     savedPlaces: List<SavedPlace>,
     isLandscape: Boolean,
@@ -851,6 +864,34 @@ private fun SearchingOverlay(
                             text = searching.errorMessage ?: "Nessun risultato trovato",
                             color = com.vicemaps.vicenav.ui.components.HudStyle.Muted,
                             fontSize = 11.sp,
+                        )
+                    }
+                }
+                // Google Maps style: after panning the map away, offer to search the visible area.
+                val cameraState = mapController.camera.collectAsState()
+                val anchor = searching.searchAnchor
+                val showSearchArea by remember(anchor) {
+                    derivedStateOf {
+                        val camera = cameraState.value
+                        anchor != null &&
+                            GeoPoint(camera.lat, camera.lon).distanceTo(anchor) > searchAreaThresholdMeters(camera.lat, camera.zoom)
+                    }
+                }
+                if (showSearchArea && !searching.isLoading && !searching.addStopDuringNavigation) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clip(com.vicemaps.vicenav.ui.components.HudStyle.ChipShape)
+                            .background(com.vicemaps.vicenav.ui.components.HudStyle.SurfacePanel)
+                            .border(1.dp, com.vicemaps.vicenav.ui.components.HudStyle.Pink, com.vicemaps.vicenav.ui.components.HudStyle.ChipShape)
+                            .clickable(role = Role.Button, onClick = onSearchThisArea)
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                    ) {
+                        HudLabel(
+                            text = "CERCA IN QUESTA ZONA",
+                            color = com.vicemaps.vicenav.ui.components.HudStyle.Text,
+                            fontSize = 12.sp,
                         )
                     }
                 }
@@ -950,6 +991,7 @@ private fun SearchingOverlay(
                 onRemoveSavedPlace = onRemoveSavedPlace,
                 onSelectAlongRouteCategory = onSelectAlongRouteCategory,
                 onToggleSort = onToggleSort,
+                onSelectCategorySuggestion = onSelectCategorySuggestion,
                 onShowOnMap = if (searching.suggestions.size > 1 && searching.savedPlacePickerKind == null) {
                     { onSetSearchResultsOnMap(true) }
                 } else {
@@ -1237,3 +1279,9 @@ private fun hasLocationPermission(context: Context): Boolean =
         PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
+
+/** Map distance after which "Cerca in questa zona" appears: about a third of the screen width. */
+private fun searchAreaThresholdMeters(lat: Double, zoom: Double): Double {
+    val metersPerPixel = 156_543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom)
+    return (metersPerPixel * 140.0).coerceAtLeast(400.0)
+}

@@ -34,6 +34,7 @@ import com.vicemaps.vicenav.navigation.NavigationService
 import com.vicemaps.vicenav.navigation.NavigationStatusBus
 import com.vicemaps.vicenav.navigation.VoiceGuidanceManager
 import com.vicemaps.vicenav.offline.OfflineMapDownloader
+import com.vicemaps.vicenav.offline.OfflineMapServer
 import com.vicemaps.vicenav.offline.OfflineRegionStore
 import com.vicemaps.vicenav.routing.OsrmRouteProvider
 import com.vicemaps.vicenav.routing.RouteProvider
@@ -47,11 +48,14 @@ import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.routing.model.SpeedLimitSegment
 import com.vicemaps.vicenav.search.GeocodingRepository
 import com.vicemaps.vicenav.search.NearbyCategories
+import com.vicemaps.vicenav.search.NearbyPlaceCategory
 import com.vicemaps.vicenav.search.OsmDetailsRepository
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.PoiEnrichmentRepository
 import com.vicemaps.vicenav.search.PoiDetails
 import com.vicemaps.vicenav.search.QuickSearchCategory
+import com.vicemaps.vicenav.search.PoiNameMatcher
+import com.vicemaps.vicenav.search.TilePoiSource
 import com.vicemaps.vicenav.themes.LoadedTheme
 import com.vicemaps.vicenav.themes.ThemeRepository
 import kotlinx.coroutines.CancellationException
@@ -75,6 +79,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -88,7 +93,12 @@ import kotlin.math.roundToInt
 class DriveViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(application)
     private val themeRepository = ThemeRepository(application)
-    private val geocoder = GeocodingRepository()
+    private val geocoder = GeocodingRepository(
+        tilePois = TilePoiSource(fetchTile = { z, x, y -> readMapTile(z, x, y) }),
+    )
+
+    /** Remote tile path template (`/planet/<version>/{z}/{x}/{y}.pbf`), resolved once per session. */
+    @Volatile private var mapTilePathTemplate: String? = null
     private val osmDetails = OsmDetailsRepository()
     private val poiEnrichment = PoiEnrichmentRepository()
     private val routeProvider: RouteProvider = OsrmRouteProvider()
@@ -806,6 +816,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     suggestions = emptyList(),
                     noResults = false,
                     errorMessage = null,
+                    categorySuggestions = NearbyCategories.suggestionsFor(text),
                 )
             } else {
                 current.copy(
@@ -814,6 +825,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     showResultsOnMap = false,
                     errorMessage = null,
                     noResults = false,
+                    categorySuggestions = NearbyCategories.suggestionsFor(text),
                 )
             }
             state.copy(navigation = updated)
@@ -821,7 +833,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         queryFlow.value = text
     }
 
-    fun searchQuickCategory(category: QuickSearchCategory) {
+    fun searchQuickCategory(category: QuickSearchCategory, anchorOverride: GeoPoint? = null) {
         categorySearchJob?.cancel()
         queryFlow.value = ""
         val currentSearching = _uiState.value.navigation as? NavigationUiState.Searching
@@ -842,12 +854,17 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
         categorySearchJob = viewModelScope.launch {
             try {
-                val anchor = if (alongRoute && navSnap != null) {
-                    routeLookaheadPoint(navSnap.route, currentPosition())
-                } else {
-                    currentPosition()
+                val anchor = when {
+                    anchorOverride != null -> anchorOverride
+                    alongRoute && navSnap != null -> routeLookaheadPoint(navSnap.route, currentPosition())
+                    else -> searchAnchor()
                 }
-                val raw = geocoder.searchCategory(category, near = anchor)
+                _uiState.update { state ->
+                    val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
+                    if (searching.activeCategory != category) return@update state
+                    state.copy(navigation = searching.copy(searchAnchor = anchor))
+                }
+                val raw = withUserDistance(geocoder.searchCategory(category, near = anchor))
                 val results = if (alongRoute && navSnap != null && navSnap.route.coordinates.size >= 2) {
                     val geom = RouteGeometry(navSnap.route.coordinates, closed = false)
                     raw.sortedBy { geom.project(it.location.lat, it.location.lon).offsetMeters }
@@ -909,7 +926,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun runSearch(query: String) {
+    private suspend fun runSearch(query: String, anchorOverride: GeoPoint? = null) {
         if (query.length < GeocodingRepository.MIN_QUERY_LENGTH) {
             _uiState.update { state ->
                 val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
@@ -923,36 +940,45 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val near = anchorOverride ?: searchAnchor()
         _uiState.update { state ->
             val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
-            state.copy(navigation = searching.copy(isLoading = true, errorMessage = null))
+            state.copy(navigation = searching.copy(isLoading = true, errorMessage = null, searchAnchor = near))
         }
         try {
-            val near = currentPosition()
-            val categories = NearbyCategories.forQueryAll(query)
-            val results = when {
-                categories.size > 1 -> geocoder.searchNearbyCategories(
-                    categories = categories,
-                    near = near,
-                    limit = GeocodingRepository.NEARBY_LIMIT,
-                ) { partial ->
+            val match = NearbyCategories.match(query)
+            val results = if (match != null && match.exact) {
+                searchCategoryPlaces(match.categories, near) { partial ->
                     publishSearchResults(query, partial, final = false)
                 }
-                categories.size == 1 -> {
-                    val category = categories.first()
-                    geocoder.searchNearby(
-                        query = category.searchQuery,
-                        osmTag = category.osmTag,
-                        near = near,
-                        limit = GeocodingRepository.NEARBY_LIMIT,
-                        useTagQuery = category.useTagQuery,
-                    ) { partial ->
-                        publishSearchResults(query, partial, final = false)
+            } else {
+                coroutineScope {
+                    // Local map places first (instant, typo tolerant), then the online geocoder.
+                    val names = async { geocoder.searchPlaceNames(query, near) }
+                    val remote = async {
+                        try {
+                            Result.success(geocoder.search(query, near = near))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Result.failure(error)
+                        }
                     }
+                    val category = match?.let { async { searchCategoryPlaces(it.categories, near) {} } }
+                    val nameHits = names.await()
+                    if (nameHits.isNotEmpty()) {
+                        publishSearchResults(query, withUserDistance(nameHits.map { it.suggestion }), final = false)
+                    }
+                    val remoteResult = remote.await()
+                    val categoryHits = category?.await()
+                    val remoteHits = remoteResult.getOrNull().orEmpty()
+                    if (remoteResult.isFailure && nameHits.isEmpty() && categoryHits.isNullOrEmpty()) {
+                        throw remoteResult.exceptionOrNull()!!
+                    }
+                    mergeTextSearchResults(query, nameHits, remoteHits, categoryHits)
                 }
-                else -> geocoder.search(query, near = near)
             }
-            publishSearchResults(query, results, final = true)
+            publishSearchResults(query, withUserDistance(results), final = true)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -969,11 +995,100 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Every nearby place of [categories] (read from the map tiles, Nominatim as backup). */
+    private suspend fun searchCategoryPlaces(
+        categories: List<NearbyPlaceCategory>,
+        near: GeoPoint,
+        onPartial: suspend (List<PlaceSuggestion>) -> Unit,
+    ): List<PlaceSuggestion> {
+        if (categories.size > 1) {
+            return geocoder.searchNearbyCategories(categories, near, GeocodingRepository.NEARBY_LIMIT) { partial ->
+                onPartial(withUserDistance(partial))
+            }
+        }
+        val category = categories.first()
+        return geocoder.searchNearby(
+            query = category.searchQuery,
+            osmTag = category.osmTag,
+            near = near,
+            limit = GeocodingRepository.NEARBY_LIMIT,
+            useTagQuery = category.useTagQuery,
+            onPartial = { partial -> onPartial(withUserDistance(partial)) },
+            category = category,
+        )
+    }
+
+    /**
+     * Where to search: the vehicle, or the area shown on the map when the user has moved it away
+     * (like Google Maps searching the visible area).
+     */
+    private fun searchAnchor(): GeoPoint {
+        val camera = mapController.camera.value.let { GeoPoint(it.lat, it.lon) }
+        val vehicle = currentVehiclePoint() ?: return camera
+        val movedAway = !mapController.isFollowing.value &&
+            vehicle.distanceTo(camera) > SEARCH_AREA_SHIFT_METERS
+        return if (movedAway) camera else vehicle
+    }
+
+    /** Distances in the list are always from the user, even when searching another area. */
+    private fun withUserDistance(results: List<PlaceSuggestion>): List<PlaceSuggestion> {
+        val vehicle = currentVehiclePoint() ?: return results
+        return results.map { it.copy(distanceMeters = vehicle.distanceTo(it.location)) }
+    }
+
+    /** Repeats the current search around the area shown on the map ("Cerca in questa zona"). */
+    fun searchThisArea() {
+        val searching = _uiState.value.navigation as? NavigationUiState.Searching ?: return
+        val center = mapController.camera.value.let { GeoPoint(it.lat, it.lon) }
+        val query = searching.query.trim()
+        categorySearchJob?.cancel()
+        val quick = searching.activeCategory
+        if (quick != null) {
+            searchQuickCategory(quick, anchorOverride = center)
+            return
+        }
+        if (query.length < GeocodingRepository.MIN_QUERY_LENGTH) return
+        _uiState.update { state ->
+            val cur = state.navigation as? NavigationUiState.Searching ?: return@update state
+            state.copy(
+                navigation = cur.copy(suggestions = emptyList(), searchAnchor = center),
+                selectedPoi = null,
+                poiDetails = null,
+            )
+        }
+        categorySearchJob = viewModelScope.launch { runSearch(query, anchorOverride = center) }
+    }
+
+    /** Tapping a "search nearby" keyword row: searches that category and shows the pins. */
+    fun selectCategorySuggestion(label: String) {
+        categorySearchJob?.cancel()
+        _uiState.update { state ->
+            val cur = state.navigation as? NavigationUiState.Searching ?: return@update state
+            state.copy(
+                navigation = cur.copy(
+                    query = label,
+                    categorySuggestions = emptyList(),
+                    showResultsOnMap = true,
+                    openKeyboard = false,
+                    suggestions = emptyList(),
+                    noResults = false,
+                    errorMessage = null,
+                ),
+            )
+        }
+        queryFlow.value = label
+        categorySearchJob = viewModelScope.launch { runSearch(label.trim()) }
+    }
+
     /** Publishes search suggestions only while [query] is still the text in the search bar. */
     private fun publishSearchResults(query: String, results: List<PlaceSuggestion>, final: Boolean) {
         _uiState.update { state ->
             val searching = state.navigation as? NavigationUiState.Searching ?: return@update state
             if (searching.query.trim() != query) return@update state
+            // Frame the pins once when they first appear and once more with the final list, not on
+            // every partial batch, so the map does not jump while results stream in.
+            val reframe = searching.showResultsOnMap && results.isNotEmpty() && results != searching.suggestions &&
+                (searching.suggestions.isEmpty() || final)
             state.copy(
                 navigation = searching.copy(
                     isLoading = !final,
@@ -981,15 +1096,21 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     noResults = final && results.isEmpty(),
                     errorMessage = null,
                 ),
-                searchResultsFrameSeq = if (
-                    searching.showResultsOnMap && results.isNotEmpty() && results != searching.suggestions
-                ) {
-                    state.searchResultsFrameSeq + 1
-                } else {
-                    state.searchResultsFrameSeq
-                },
+                searchResultsFrameSeq = if (reframe) state.searchResultsFrameSeq + 1 else state.searchResultsFrameSeq,
             )
         }
+    }
+
+    /** Reads a map vector tile through the map's own disk cache (works offline once cached). */
+    private suspend fun readMapTile(z: Int, x: Int, y: Int): ByteArray? = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val template = mapTilePathTemplate
+            ?: OfflineMapServer.tilePathTemplate(app)?.also { mapTilePathTemplate = it }
+            ?: return@withContext null
+        val path = template.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+        if (!OfflineMapServer.downloadToCache(app, path)) return@withContext null
+        val file = File(OfflineMapServer.cacheDir(app), OfflineMapServer.cacheRelativePath(path))
+        if (file.exists() && file.length() > 0L) file.readBytes() else null
     }
 
     private fun saveRecentDestination(destination: PlaceSuggestion) {
@@ -1096,7 +1217,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
             PoiSelection(
                 name = suggestion.title,
                 categoryLabel = suggestion.subtitle.ifBlank { "Luogo" },
-                iconId = searching?.let(::searchIconFor) ?: DEFAULT_POI_ICON_ID,
+                iconId = suggestion.iconId ?: searching?.let(::searchIconFor) ?: DEFAULT_POI_ICON_ID,
                 location = suggestion.location,
                 osmRef = suggestion.id.takeIf { OSM_REF_PATTERN.matches(it) },
             ),
@@ -2020,8 +2141,63 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal companion object {
+        /**
+         * Orders a free-text search like Google Maps: places whose name strongly matches the text
+         * (from the map or the geocoder) come first, best match first; then, for a misspelt keyword
+         * like "ristornte", the nearby category places; then weaker matches. When the text is a
+         * place name that only resembles a keyword ("Trento" ~ "treno"), the place wins.
+         */
+        internal fun mergeTextSearchResults(
+            query: String,
+            nameHits: List<TilePoiSource.ScoredSuggestion>,
+            remote: List<PlaceSuggestion>,
+            categoryHits: List<PlaceSuggestion>?,
+        ): List<PlaceSuggestion> {
+            val scoredRemote = remote.mapIndexed { index, place ->
+                // Keep the geocoder's own ranking among equally scored results.
+                TilePoiSource.ScoredSuggestion(place, PoiNameMatcher.score(query, place.title) - index * 0.001)
+            }
+            // Exact names keep the geocoder's importance order (a city before a bar with its name);
+            // other strong matches lose a little per km so the closest similar place wins.
+            val strong = (nameHits + scoredRemote)
+                .filter { it.score >= STRONG_NAME_SCORE }
+                .sortedByDescending { hit ->
+                    if (hit.score >= EXACT_NAME_SCORE) {
+                        2.0 + hit.score
+                    } else {
+                        hit.score - ((hit.suggestion.distanceMeters ?: 0.0) / 1_000.0).coerceAtMost(30.0) * 0.01
+                    }
+                }
+                .map { it.suggestion }
+            val weakNames = nameHits.filter { it.score < STRONG_NAME_SCORE }.map { it.suggestion }
+            val weakRemote = scoredRemote.filter { it.score < STRONG_NAME_SCORE }.map { it.suggestion }
+            val ordered = if (!categoryHits.isNullOrEmpty() && strong.isEmpty()) {
+                categoryHits + weakNames + weakRemote
+            } else {
+                strong + weakRemote + weakNames + categoryHits.orEmpty()
+            }
+            val seenIds = HashSet<String>()
+            val kept = ArrayList<PlaceSuggestion>()
+            for (place in ordered) {
+                if (!seenIds.add(place.id)) continue
+                val duplicate = kept.any {
+                    it.title.equals(place.title, ignoreCase = true) &&
+                        it.location.distanceTo(place.location) < DUPLICATE_PLACE_METERS
+                }
+                if (!duplicate) kept.add(place)
+            }
+            return kept.take(GeocodingRepository.NEARBY_LIMIT)
+        }
+
+        private const val STRONG_NAME_SCORE = 0.9
+        private const val EXACT_NAME_SCORE = 0.99
+        private const val DUPLICATE_PLACE_METERS = 80.0
+
         private const val AUTO_THEME_CHECK_MILLIS = 60_000L
-        private const val SEARCH_DEBOUNCE_MILLIS = 350L
+        private const val SEARCH_DEBOUNCE_MILLIS = 250L
+
+        /** Searches the area shown on the map once it is this far from the vehicle. */
+        private const val SEARCH_AREA_SHIFT_METERS = 2_000.0
 
         /** Longer pause while searches go to Nominatim, which does not allow live autocomplete. */
         private const val BACKUP_SEARCH_DEBOUNCE_MILLIS = 900L

@@ -146,6 +146,7 @@ private const val SEARCH_PIN_SOURCE_ID = "vicenav-search-pin-source"
 private const val SEARCH_PIN_LAYER_ID = "vicenav-search-pin-layer"
 private const val SEARCH_PIN_IMAGE_ID = "vicenav-search-pin-icon"
 private const val SEARCH_PIN_TAP_TOLERANCE_DP = 22f
+private const val SEARCH_FRAME_WITH_USER_MAX_METERS = 3_000.0
 private const val POI_MIN_ZOOM = 14.8f
 private const val POI_LABEL_MIN_ZOOM = 16.8f
 private const val POI_TAP_TOLERANCE_DP = 16f
@@ -492,11 +493,15 @@ fun MapPanel(
         val topPx = with(density) { (currentSafeTop + 16.dp).roundToPx() }
         val rightPx = with(density) { (currentSafeRight + 24.dp).roundToPx() }
         val bottomPx = with(density) { (currentSafeBottom + 24.dp).roundToPx() }
-        if (points.size >= 2 || controller.marker.value != null) {
+        // Keep the user in view only when the results are around them, not for "Cerca in questa zona".
+        val marker = controller.marker.value?.takeIf { m ->
+            GeoPoint(m.lat, m.lon).distanceTo(points.first()) <= SEARCH_FRAME_WITH_USER_MAX_METERS
+        }
+        if (points.size >= 2 || marker != null) {
             frameRouteBounds(
                 map = map,
                 points = points,
-                marker = controller.marker.value,
+                marker = marker,
                 leftPx = leftPx,
                 topPx = topPx,
                 rightPx = rightPx,
