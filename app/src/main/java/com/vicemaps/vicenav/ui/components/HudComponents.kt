@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -191,10 +192,10 @@ fun ModeSwitch(
     modifier: Modifier = Modifier,
 ) {
     HudTabs(
-        labels = listOf("GPS", "SIM"),
+        labels = listOf(L10n.t("GPS"), "SIM"),
         selectedIndex = if (isMockMode) 1 else 0,
         onSelect = { index -> if (index == 0) onSelectGps() else onSelectMock() },
-        descriptions = listOf("Modalità GPS reale", "Modalità simulazione"),
+        descriptions = listOf(L10n.t("Modalità GPS reale"), L10n.t("Modalità simulazione")),
         modifier = modifier,
     )
 }
@@ -207,10 +208,10 @@ fun ThemeModeSwitch(
 ) {
     val modes = listOf(ThemeMode.AUTO, ThemeMode.DAY, ThemeMode.NIGHT)
     HudTabs(
-        labels = listOf("Auto", "Giorno", "Notte"),
+        labels = listOf(L10n.t("Auto"), L10n.t("Giorno"), L10n.t("Notte")),
         selectedIndex = modes.indexOf(mode),
         onSelect = { index -> onSelect(modes[index]) },
-        descriptions = listOf("Tema automatico in base all'ora", "Tema giorno", "Tema notte"),
+        descriptions = listOf(L10n.t("Tema automatico in base all'ora"), L10n.t("Tema giorno"), L10n.t("Tema notte")),
         modifier = modifier,
     )
 }
@@ -223,10 +224,10 @@ fun VoiceModeSwitch(
 ) {
     val modes = listOf(VoiceGuidanceMode.FULL_VOICE, VoiceGuidanceMode.ALERTS_ONLY, VoiceGuidanceMode.MUTED)
     HudTabs(
-        labels = listOf("Voce", "Breve", "Muto"),
+        labels = listOf(L10n.t("Voce"), L10n.t("Breve"), L10n.t("Muto")),
         selectedIndex = modes.indexOf(mode),
         onSelect = { index -> onSelect(modes[index]) },
-        descriptions = listOf("Guida vocale completa", "Solo avvisi imminenti", "Guida vocale muta"),
+        descriptions = listOf(L10n.t("Guida vocale completa"), L10n.t("Solo avvisi imminenti"), L10n.t("Guida vocale muta")),
         modifier = modifier,
     )
 }

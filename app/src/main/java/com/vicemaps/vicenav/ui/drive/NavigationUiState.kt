@@ -8,6 +8,11 @@ import com.vicemaps.vicenav.routing.TravelMode
 import com.vicemaps.vicenav.routing.model.RouteStep
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
+import com.vicemaps.vicenav.navigation.SpeedCameraAlert
+import com.vicemaps.vicenav.routing.ElevationProfile
+import com.vicemaps.vicenav.routing.WeatherForecast
+import com.vicemaps.vicenav.search.OpeningHours
+import java.time.LocalDateTime
 
 /**
  * 5-state UI state machine for the drive screen:
@@ -40,7 +45,19 @@ sealed interface NavigationUiState {
         val categorySuggestions: List<String> = emptyList(),
         /** Point the current results were searched around (the vehicle or the area shown on the map). */
         val searchAnchor: GeoPoint? = null,
-    ) : NavigationUiState
+        /** "Aperto ora" filter: only places whose opening hours say they are open now. */
+        val openNowOnly: Boolean = false,
+        /** Picking a result replaces the navigation destination (parking near the destination). */
+        val parkingForDestination: Boolean = false,
+    ) : NavigationUiState {
+        /** Results shown in the list and as pins, after the "Aperto ora" filter. */
+        fun visibleSuggestions(now: LocalDateTime = LocalDateTime.now()): List<PlaceSuggestion> =
+            if (!openNowOnly) {
+                suggestions
+            } else {
+                suggestions.filter { OpeningHours.statusAt(it.openingHours, now)?.isOpen == true }
+            }
+    }
 
     /**
      * Destination picked: computing OSRM routes (alternatives included), error with retry, or
@@ -59,6 +76,10 @@ sealed interface NavigationUiState {
         val mode: TravelMode = TravelMode.CAR,
         /** True when the camera frames the whole route instead of the destination landing view. */
         val isOverviewMode: Boolean = false,
+        /** Forecast at the destination for the arrival hour (Open-Meteo). */
+        val weather: WeatherForecast? = null,
+        /** Climb and descent of the selected route, for walking and cycling. */
+        val elevation: ElevationProfile? = null,
     ) : NavigationUiState
 
     /** Active Turn-by-Turn navigation with turn banner, optional lanes, TTS and off-route rerouting. */
@@ -76,6 +97,14 @@ sealed interface NavigationUiState {
         val isOverviewMode: Boolean = false,
         /** Intermediate stops still ahead of the vehicle, used to rebuild the route on reroute. */
         val stops: List<PlaceSuggestion> = emptyList(),
+        /** Next speed camera ahead within warning range. */
+        val speedCamera: SpeedCameraAlert? = null,
+        /** A faster route found while driving, waiting for "USA" / "NO". */
+        val fasterRoute: FasterRouteOffer? = null,
+        /** Near the destination by car: offer parkings around it. */
+        val showParkingSuggestion: Boolean = false,
+        /** The user already picked a parking (or the destination is one): stop offering. */
+        val parkingHandled: Boolean = false,
     ) : NavigationUiState
 
     /** Vehicle reached destination. */
@@ -116,4 +145,10 @@ data class RouteOverlay(
     val routeVersion: Int = 0,
     /** Alternative routes drawn as muted tappable lines under the selected route in RoutePreview. */
     val alternatives: List<AlternativeRouteOverlay> = emptyList(),
+)
+
+/** Faster route offered during guidance: [savingSeconds] less than the current one. */
+data class FasterRouteOffer(
+    val route: RouteResult,
+    val savingSeconds: Int,
 )

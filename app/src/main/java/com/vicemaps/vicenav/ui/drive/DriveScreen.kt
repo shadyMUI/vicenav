@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.drive
 
+import com.vicemaps.vicenav.i18n.L10n
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -91,7 +92,14 @@ import com.vicemaps.vicenav.themes.ThemeRepository
 import com.vicemaps.vicenav.ui.components.ActiveSearchBar
 import com.vicemaps.vicenav.ui.components.ArrivedCard
 import com.vicemaps.vicenav.ui.components.ExploreSearchBar
+import com.vicemaps.vicenav.i18n.AppLanguage
 import com.vicemaps.vicenav.ui.components.HudLabel
+import com.vicemaps.vicenav.ui.components.FasterRouteCard
+import com.vicemaps.vicenav.ui.components.HudToggleChip
+import com.vicemaps.vicenav.ui.components.OfflineRouteTag
+import com.vicemaps.vicenav.ui.components.ParkingSuggestionChip
+import com.vicemaps.vicenav.ui.components.SpeedCameraBadge
+import com.vicemaps.vicenav.ui.components.TripHistoryScreen
 import com.vicemaps.vicenav.ui.components.HudStyle
 import com.vicemaps.vicenav.ui.components.MapBackButton
 import com.vicemaps.vicenav.ui.components.MapLayersButton
@@ -289,6 +297,15 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onToggleSortByDistance = viewModel::toggleSortByDistance,
                 onSearchThisArea = viewModel::searchThisArea,
                 onSelectCategorySuggestion = viewModel::selectCategorySuggestion,
+                onToggleOpenNow = viewModel::toggleOpenNow,
+                onOpenParkingSearch = viewModel::openParkingSearch,
+                onAcceptFasterRoute = viewModel::acceptFasterRoute,
+                onDismissFasterRoute = viewModel::dismissFasterRoute,
+                onOpenTripHistory = viewModel::openTripHistory,
+                onCloseTripHistory = viewModel::closeTripHistory,
+                onClearTripHistory = viewModel::clearTripHistory,
+                onToggleBuildings3d = viewModel::setBuildings3d,
+                onSelectLanguage = viewModel::setLanguage,
             ),
         )
     }
@@ -344,6 +361,15 @@ class DriveActions(
     val onToggleSortByDistance: () -> Unit,
     val onSearchThisArea: () -> Unit = {},
     val onSelectCategorySuggestion: (String) -> Unit = {},
+    val onToggleOpenNow: () -> Unit = {},
+    val onOpenParkingSearch: () -> Unit = {},
+    val onAcceptFasterRoute: () -> Unit = {},
+    val onDismissFasterRoute: () -> Unit = {},
+    val onOpenTripHistory: () -> Unit = {},
+    val onCloseTripHistory: () -> Unit = {},
+    val onClearTripHistory: () -> Unit = {},
+    val onToggleBuildings3d: (Boolean) -> Unit = {},
+    val onSelectLanguage: (AppLanguage) -> Unit = {},
 )
 
 /**
@@ -390,6 +416,7 @@ fun DriveScreen(
 
     BackHandler(
         enabled = state.offline != null ||
+            state.tripHistoryOpen ||
             settingsOpen ||
             layersOpen ||
             nav is NavigationUiState.Searching ||
@@ -399,6 +426,7 @@ fun DriveScreen(
     ) {
         when {
             state.offline != null -> actions.onCloseOfflineMaps()
+            state.tripHistoryOpen -> actions.onCloseTripHistory()
             settingsOpen -> settingsOpen = false
             layersOpen -> layersOpen = false
             nav is NavigationUiState.Searching && nav.showResultsOnMap && state.selectedPoi != null ->
@@ -481,7 +509,13 @@ fun DriveScreen(
             vehicleAccuracyMeters = state.vehicle?.accuracy,
             showHeadingCone = nav is NavigationUiState.Explore,
             showScaleBar = nav is NavigationUiState.Explore,
-            searchPins = (nav as? NavigationUiState.Searching)?.suggestions.orEmpty(),
+            searchPins = (nav as? NavigationUiState.Searching)?.visibleSuggestions().orEmpty(),
+            buildings3d = state.buildings3d,
+            speedCameras = if (nav is NavigationUiState.Navigating || nav is NavigationUiState.Searching) {
+                state.speedCameras
+            } else {
+                emptyList()
+            },
             searchResultsFrameSeq = state.searchResultsFrameSeq,
             onSearchPinSelected = actions.onSelectDestination,
             modifier = Modifier.fillMaxSize(),
@@ -561,6 +595,7 @@ fun DriveScreen(
                     mapController = mapController,
                     onSearchThisArea = actions.onSearchThisArea,
                     onSelectCategorySuggestion = actions.onSelectCategorySuggestion,
+                    onToggleOpenNow = actions.onToggleOpenNow,
                     recents = state.recentDestinations,
                     savedPlaces = state.savedPlaces,
                     isLandscape = isLandscape,
@@ -647,6 +682,13 @@ fun DriveScreen(
             }
         }
         }
+        if (state.tripHistoryOpen) {
+            TripHistoryScreen(
+                trips = state.trips,
+                onClose = actions.onCloseTripHistory,
+                onClear = actions.onClearTripHistory,
+            )
+        }
     }
 }
 
@@ -703,6 +745,14 @@ private fun ExploreOverlay(
                     cameraSwitchAnimation = state.cameraSwitchAnimation,
                     onToggleCameraSwitchAnimation = actions.onToggleCameraSwitchAnimation,
                     onOpenOfflineMaps = actions.onOpenOfflineMaps,
+                    buildings3d = state.buildings3d,
+                    onToggleBuildings3d = actions.onToggleBuildings3d,
+                    onOpenTripHistory = {
+                        onToggleSettings()
+                        actions.onOpenTripHistory()
+                    },
+                    language = state.language,
+                    onSelectLanguage = actions.onSelectLanguage,
                     modifier = Modifier
                         .align(Alignment.End)
                         .padding(top = 6.dp, end = 12.dp),
@@ -742,7 +792,7 @@ private fun ExploreOverlay(
         // Right action column: Recenter button (88 dp from bottom, 12 dp from right).
         RecenterButton(
             onClick = actions.onRecenter,
-            description = "Ricentra la camera sul veicolo",
+            description = L10n.t("Ricentra la camera sul veicolo"),
             following = state.isFollowingCamera,
             highlightBorder = !state.isFollowingCamera,
             modifier = Modifier
@@ -813,6 +863,7 @@ private fun SearchingOverlay(
     mapController: MapController,
     onSearchThisArea: () -> Unit,
     onSelectCategorySuggestion: (String) -> Unit,
+    onToggleOpenNow: () -> Unit,
     recents: List<RecentDestination>,
     savedPlaces: List<SavedPlace>,
     isLandscape: Boolean,
@@ -856,17 +907,17 @@ private fun SearchingOverlay(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Cerca destinazione")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, L10n.t("Cerca destinazione"))
         }
         runCatching { voiceLauncher.launch(intent) }
         Unit
     }
     val placeholder = when {
-        searching.savedPlacePickerKind == SavedPlaceKind.HOME -> "Imposta indirizzo Casa..."
-        searching.savedPlacePickerKind == SavedPlaceKind.WORK -> "Imposta indirizzo Lavoro..."
-        searching.addStopDuringNavigation -> "Cerca lungo il percorso..."
-        searching.addStopMode -> "Cerca tappa..."
-        else -> "Cerca destinazione..."
+        searching.savedPlacePickerKind == SavedPlaceKind.HOME -> L10n.t("Imposta indirizzo Casa...")
+        searching.savedPlacePickerKind == SavedPlaceKind.WORK -> L10n.t("Imposta indirizzo Lavoro...")
+        searching.addStopDuringNavigation -> L10n.t("Cerca lungo il percorso...")
+        searching.addStopMode -> L10n.t("Cerca tappa...")
+        else -> L10n.t("Cerca destinazione...")
     }
     if (searching.showResultsOnMap) {
         val selectedPoi = state.selectedPoi
@@ -905,7 +956,7 @@ private fun SearchingOverlay(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         HudLabel(
-                            text = searching.errorMessage ?: "Nessun risultato trovato",
+                            text = searching.errorMessage ?: L10n.t("Nessun risultato trovato"),
                             color = com.vicemaps.vicenav.ui.components.HudStyle.Muted,
                             fontSize = 11.sp,
                         )
@@ -921,6 +972,10 @@ private fun SearchingOverlay(
                             GeoPoint(camera.lat, camera.lon).distanceTo(anchor) > searchAreaThresholdMeters(camera.lat, camera.zoom)
                     }
                 }
+                if (searching.suggestions.size > 1 && !searching.parkingForDestination) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HudToggleChip(label = L10n.t("Aperto ora"), selected = searching.openNowOnly, onClick = onToggleOpenNow)
+                }
                 if (showSearchArea && !searching.isLoading && !searching.addStopDuringNavigation) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Box(
@@ -933,7 +988,7 @@ private fun SearchingOverlay(
                             .padding(horizontal = 16.dp, vertical = 9.dp),
                     ) {
                         HudLabel(
-                            text = "CERCA IN QUESTA ZONA",
+                            text = L10n.t("CERCA IN QUESTA ZONA"),
                             color = com.vicemaps.vicenav.ui.components.HudStyle.Text,
                             fontSize = 12.sp,
                         )
@@ -943,7 +998,7 @@ private fun SearchingOverlay(
 
             RecenterButton(
                 onClick = onRecenter,
-                description = "Ricentra la camera sul veicolo",
+                description = L10n.t("Ricentra la camera sul veicolo"),
                 following = state.isFollowingCamera,
                 highlightBorder = !state.isFollowingCamera,
                 modifier = Modifier
@@ -994,7 +1049,7 @@ private fun SearchingOverlay(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     HudLabel(
-                        text = "Visualizza elenco (${searching.suggestions.size})",
+                        text = L10n.f("Visualizza elenco ({0})", searching.visibleSuggestions().size),
                         color = HudStyle.Text,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -1036,6 +1091,7 @@ private fun SearchingOverlay(
                 onSelectAlongRouteCategory = onSelectAlongRouteCategory,
                 onToggleSort = onToggleSort,
                 onSelectCategorySuggestion = onSelectCategorySuggestion,
+                onToggleOpenNow = onToggleOpenNow,
                 onShowOnMap = if (searching.suggestions.size > 1 && searching.savedPlacePickerKind == null) {
                     { onSetSearchResultsOnMap(true) }
                 } else {
@@ -1113,8 +1169,8 @@ private fun NavigatingOverlay(
         val dest = navigating.destination
         val lat = String.format(Locale.US, "%.5f", dest.location.lat)
         val lon = String.format(Locale.US, "%.5f", dest.location.lon)
-        val text = "Sto andando verso ${dest.title}. " +
-            "Arrivo previsto alle ${formatArrivalClock(navigating.remainingDurationSeconds)} " +
+        val text = L10n.f("Sto andando verso {0}. ", dest.title) +
+            L10n.f("Arrivo previsto alle {0} ", formatArrivalClock(navigating.remainingDurationSeconds)) +
             "(${formatTravelTime(navigating.remainingDurationSeconds)}, " +
             "${formatDistance(navigating.remainingDistanceMeters)}). " +
             "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=17/$lat/$lon"
@@ -1122,21 +1178,23 @@ private fun NavigatingOverlay(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        runCatching { context.startActivity(Intent.createChooser(send, "Condividi viaggio")) }
+        runCatching { context.startActivity(Intent.createChooser(send, L10n.t("Condividi viaggio"))) }
     }
     Box(modifier = Modifier.fillMaxSize()) {
         if (isLandscape) {
             // LANDSCAPE DASHBOARD MODE:
             // Left column (<= 340 dp): Turn banner top-left + ETA bar bottom-left.
-            TurnByTurnBanner(
-                navigating = navigating,
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
                     .padding(start = 12.dp, top = 10.dp)
                     .widthIn(max = 340.dp),
-            )
+            ) {
+                TurnByTurnBanner(navigating = navigating)
+                NavigationAlerts(navigating = navigating, actions = actions)
+            }
             NavigationEtaBar(
                 remainingDistanceMeters = navigating.remainingDistanceMeters,
                 remainingDurationSeconds = navigating.remainingDurationSeconds,
@@ -1183,7 +1241,7 @@ private fun NavigatingOverlay(
                 MapNorthBadge(controller = mapController, onClick = actions.onResetNorth)
                 RecenterButton(
                     onClick = actions.onRecenter,
-                    description = "Ricentra la camera sul veicolo",
+                    description = L10n.t("Ricentra la camera sul veicolo"),
                     following = state.isFollowingCamera && !navigating.isOverviewMode,
                     highlightBorder = !state.isFollowingCamera || navigating.isOverviewMode,
                 )
@@ -1200,16 +1258,22 @@ private fun NavigatingOverlay(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 TurnByTurnBanner(navigating = navigating)
-                Spacer(modifier = Modifier.height(12.dp))
-                NavigationRightActions(
-                    voiceMode = state.voiceMode,
-                    isOverviewMode = navigating.isOverviewMode,
-                    onCycleVoice = actions.onCycleVoiceMode,
-                    onToggleOverview = actions.onToggleOverview,
-                    onAddStopDuringNavigation = actions.onOpenNavigationStopSearch
-                        .takeIf { state.travelMode != TravelMode.TRANSIT },
-                    modifier = Modifier.align(Alignment.End),
-                )
+                Row(verticalAlignment = Alignment.Top) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        NavigationAlerts(navigating = navigating, actions = actions)
+                    }
+                    Column {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        NavigationRightActions(
+                            voiceMode = state.voiceMode,
+                            isOverviewMode = navigating.isOverviewMode,
+                            onCycleVoice = actions.onCycleVoiceMode,
+                            onToggleOverview = actions.onToggleOverview,
+                            onAddStopDuringNavigation = actions.onOpenNavigationStopSearch
+                                .takeIf { state.travelMode != TravelMode.TRANSIT },
+                        )
+                    }
+                }
             }
 
             // Bottom-left above ETA bar: Speedometer + upright Compass N.
@@ -1232,7 +1296,7 @@ private fun NavigatingOverlay(
             // Bottom-right above ETA bar: always-visible locate/recenter button (pink border when detached).
             RecenterButton(
                 onClick = actions.onRecenter,
-                description = "Ricentra la camera sul veicolo",
+                description = L10n.t("Ricentra la camera sul veicolo"),
                 following = state.isFollowingCamera && !navigating.isOverviewMode,
                 highlightBorder = !state.isFollowingCamera || navigating.isOverviewMode,
                 modifier = Modifier
@@ -1257,6 +1321,32 @@ private fun NavigatingOverlay(
                     .widthIn(max = 520.dp),
             )
         }
+    }
+}
+
+/** Faster route offer, speed camera warning, parking suggestion and offline tag under the banner. */
+@Composable
+private fun NavigationAlerts(navigating: NavigationUiState.Navigating, actions: DriveActions) {
+    navigating.fasterRoute?.let { offer ->
+        Spacer(modifier = Modifier.height(10.dp))
+        FasterRouteCard(
+            savingSeconds = offer.savingSeconds,
+            newDurationSeconds = offer.route.totalDurationSeconds,
+            onAccept = actions.onAcceptFasterRoute,
+            onDismiss = actions.onDismissFasterRoute,
+        )
+    }
+    navigating.speedCamera?.let { alert ->
+        Spacer(modifier = Modifier.height(10.dp))
+        SpeedCameraBadge(alert = alert)
+    }
+    if (navigating.showParkingSuggestion && navigating.fasterRoute == null) {
+        Spacer(modifier = Modifier.height(10.dp))
+        ParkingSuggestionChip(onClick = actions.onOpenParkingSearch)
+    }
+    if (navigating.route.isOffline) {
+        Spacer(modifier = Modifier.height(10.dp))
+        OfflineRouteTag()
     }
 }
 

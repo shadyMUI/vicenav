@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -75,8 +76,13 @@ class VoiceGuidanceManager(
         )
     }
 
+    /** Re-applies the app language to the voice after it changes in the settings. */
+    fun refreshLanguage() {
+        if (ready) runCatching { configureLanguage() }
+    }
+
     private fun configureLanguage() {
-        val italianResult = tts.setLanguage(Locale.ITALIAN)
+        val italianResult = tts.setLanguage(com.vicemaps.vicenav.i18n.L10n.locale)
         if (italianResult == TextToSpeech.LANG_MISSING_DATA ||
             italianResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
@@ -218,6 +224,26 @@ class VoiceGuidanceManager(
         }
     }
 
+    /**
+     * Safety alerts (speed camera, faster route): spoken in full voice and alerts-only modes,
+     * queued after any instruction already being read.
+     */
+    fun announceAlert(text: String) {
+        if (mode == VoiceGuidanceMode.MUTED) return
+        speak(text, queue = TextToSpeech.QUEUE_ADD)
+    }
+
+    private var toneGenerator: ToneGenerator? = null
+
+    /** Short double beep when driving over the limit (silent in MUTED mode). */
+    fun playWarningTone() {
+        if (mode == VoiceGuidanceMode.MUTED) return
+        runCatching {
+            val generator = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, WARNING_TONE_VOLUME).also { toneGenerator = it }
+            generator.startTone(ToneGenerator.TONE_PROP_BEEP2, WARNING_TONE_MILLIS)
+        }
+    }
+
     fun stop() {
         runCatching { tts.stop() }
         abandonAudioFocus()
@@ -227,6 +253,8 @@ class VoiceGuidanceManager(
         stop()
         ready = false
         runCatching { tts.shutdown() }
+        runCatching { toneGenerator?.release() }
+        toneGenerator = null
     }
 
     private fun isSpoken(stepIndex: Int, threshold: Int): Boolean =
@@ -236,12 +264,12 @@ class VoiceGuidanceManager(
         spokenKeys.add(stepIndex to threshold)
     }
 
-    private fun speak(text: String): Boolean {
+    private fun speak(text: String, queue: Int = TextToSpeech.QUEUE_FLUSH): Boolean {
         if (!ready || text.isBlank()) return false
         val focusResult = audioManager.requestAudioFocus(focusRequest)
         if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_FAILED) return false
         val id = "vicenav-${utteranceCounter.incrementAndGet()}"
-        val result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+        val result = tts.speak(text, queue, null, id)
         if (result != TextToSpeech.SUCCESS) {
             abandonAudioFocus()
             return false
@@ -254,6 +282,8 @@ class VoiceGuidanceManager(
     }
 
     private companion object {
+        const val WARNING_TONE_VOLUME = 85
+        const val WARNING_TONE_MILLIS = 450
         const val THRESHOLD_CONTINUE = 10_000
         const val THRESHOLD_2000 = 2000
         const val THRESHOLD_1000 = 1000

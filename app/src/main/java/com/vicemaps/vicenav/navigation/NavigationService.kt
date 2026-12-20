@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.navigation
 
+import com.vicemaps.vicenav.i18n.L10n
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -98,10 +99,10 @@ class NavigationService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Navigazione attiva",
+            L10n.t("Navigazione attiva"),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Manovra, distanza e tempo di arrivo durante la navigazione"
+            description = L10n.t("Manovra, distanza e tempo di arrivo durante la navigazione")
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setShowBadge(false)
         }
@@ -109,16 +110,16 @@ class NavigationService : Service() {
     }
 
     private fun buildNotification(state: ActiveNavigation?): Notification {
-        val title = if (state != null) "Naviga verso ${state.destinationTitle}" else "Navigazione attiva"
+        val title = if (state != null) L10n.f("Naviga verso {0}", state.destinationTitle) else L10n.t("Navigazione attiva")
         val text = if (state != null) {
             "${state.instruction} • ${state.distanceText}"
         } else {
-            "Navigazione in corso"
+            L10n.t("Navigazione in corso")
         }
         val expanded = if (state != null) {
             "${state.instruction} (${state.distanceText})\n" +
                 "${formatTravelTime(state.remainingDurationSeconds)} • " +
-                "${formatDistance(state.remainingDistanceMeters)} rimanenti"
+                L10n.f("{0} rimanenti", formatDistance(state.remainingDistanceMeters))
         } else {
             text
         }
@@ -148,7 +149,7 @@ class NavigationService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentIntent)
-            .addAction(0, "Esci", stopIntent)
+            .addAction(0, L10n.t("Esci"), stopIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }

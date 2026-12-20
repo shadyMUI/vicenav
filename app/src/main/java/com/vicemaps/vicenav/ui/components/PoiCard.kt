@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -111,7 +112,7 @@ fun PoiCard(
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Carico foto, informazioni e recensioni...",
+                    text = L10n.t("Carico foto, informazioni e recensioni..."),
                     color = HudStyle.Muted,
                     fontSize = 12.sp,
                     fontFamily = ViceSans,
@@ -133,19 +134,22 @@ fun PoiCard(
                     details.website != null || details.openingHours != null
                 if (hasArticle || hasOsmInfo) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    SectionLabel(text = "Informazioni")
+                    SectionLabel(text = L10n.t("Informazioni"))
                     details.article?.let { article ->
                         ArticleBlock(article = article, context = context)
                         if (hasOsmInfo) Spacer(modifier = Modifier.height(4.dp))
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        details.address?.let { DetailLine(label = "Indirizzo", value = it, maxLines = 2) }
-                        details.openingHours?.let { DetailLine(label = "Orari", value = it, maxLines = 2) }
+                        details.address?.let { DetailLine(label = L10n.t("Indirizzo"), value = it, maxLines = 2) }
+                        details.openingHours?.let {
+                            OpenStatusLabel(openingHours = it)
+                            DetailLine(label = L10n.t("Orari"), value = it, maxLines = 2)
+                        }
                         details.phone?.let {
-                            DetailLine(label = "Tel", value = it, onClick = { dialNumber(context, it) })
+                            DetailLine(label = L10n.t("Tel"), value = it, onClick = { dialNumber(context, it) })
                         }
                         details.website?.let {
-                            DetailLine(label = "Sito", value = it, onClick = { openWebsite(context, it) })
+                            DetailLine(label = L10n.t("Sito"), value = it, onClick = { openWebsite(context, it) })
                         }
                     }
                 }
@@ -154,7 +158,7 @@ fun PoiCard(
                 if (details.isEmpty) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Nessuna informazione aggiuntiva disponibile",
+                        text = L10n.t("Nessuna informazione aggiuntiva disponibile"),
                         color = HudStyle.Muted,
                         fontSize = 12.sp,
                         fontFamily = ViceSans,
@@ -175,7 +179,7 @@ fun PoiCard(
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
                     .clickable(role = Role.Button, onClick = onClose)
-                    .semantics { contentDescription = "Chiudi scheda POI" },
+                    .semantics { contentDescription = L10n.t("Chiudi scheda POI") },
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.size(16.dp)) {
@@ -208,7 +212,7 @@ fun PoiCard(
                     )
                     .clickable(role = Role.Button, onClick = onToggleSave)
                     .semantics {
-                        contentDescription = if (isSaved) "Rimuovi dai salvati" else "Salva luogo"
+                        contentDescription = if (isSaved) L10n.t("Rimuovi dai salvati") else L10n.t("Salva luogo")
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -245,7 +249,7 @@ fun PoiCard(
                     .clip(HudStyle.ChipShape)
                     .background(HudStyle.Pink)
                     .clickable(role = Role.Button, onClick = onDirections)
-                    .semantics { contentDescription = "Indicazioni verso ${poi.name}" },
+                    .semantics { contentDescription = L10n.f("Indicazioni verso {0}", poi.name) },
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
@@ -263,7 +267,7 @@ fun PoiCard(
                         drawPath(arrow, HudStyle.SelectedText)
                     }
                     HudLabel(
-                        text = "Indicazioni",
+                        text = L10n.t("Indicazioni"),
                         color = HudStyle.SelectedText,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -323,7 +327,7 @@ private fun PoiHeader(
                     RatingStars(rating = average, fontSize = 11.sp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "${formatRating(average)} · ${reviews.size} ${if (reviews.size == 1) "recensione" else "recensioni"}",
+                        text = "${formatRating(average)} · ${reviews.size} ${if (reviews.size == 1) L10n.t("recensione") else L10n.t("recensioni")}",
                         color = HudStyle.Muted,
                         fontSize = 11.sp,
                         fontFamily = ViceSans,
@@ -358,7 +362,7 @@ private fun PhotoStrip(photos: List<PoiPhoto>, placeName: String) {
                                 Modifier
                             },
                         )
-                        .semantics { contentDescription = "Foto ${index + 1} di $placeName" },
+                        .semantics { contentDescription = L10n.f("Foto {0} di {1}", index + 1, placeName) },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (image != null) {
@@ -374,7 +378,7 @@ private fun PhotoStrip(photos: List<PoiPhoto>, placeName: String) {
         }
         val sources = photos.map { it.source.label }.distinct().joinToString(" · ")
         Text(
-            text = "Foto nei dintorni · $sources",
+            text = L10n.f("Foto nei dintorni · {0}", sources),
             color = HudStyle.Muted,
             fontSize = 10.sp,
             fontFamily = ViceSans,
@@ -399,7 +403,7 @@ private fun ArticleBlock(article: PoiArticle, context: Context) {
         if (article.pageUrl != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Leggi su Wikipedia",
+                text = L10n.t("Leggi su Wikipedia"),
                 color = HudStyle.Pink,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -414,18 +418,18 @@ private fun ArticleBlock(article: PoiArticle, context: Context) {
 
 @Composable
 private fun ReviewsBlock(reviews: List<PoiReview>) {
-    SectionLabel(text = if (reviews.isEmpty()) "Recensioni" else "Recensioni · ${reviews.size}")
+    SectionLabel(text = if (reviews.isEmpty()) L10n.t("Recensioni") else L10n.f("Recensioni · {0}", reviews.size))
     Spacer(modifier = Modifier.height(4.dp))
     if (reviews.isEmpty()) {
         Text(
-            text = "Nessuna recensione disponibile",
+            text = L10n.t("Nessuna recensione disponibile"),
             color = HudStyle.Muted,
             fontSize = 12.sp,
             fontFamily = ViceSans,
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Recensioni open data: Mangrove",
+            text = L10n.t("Recensioni open data: Mangrove"),
             color = HudStyle.Muted,
             fontSize = 10.sp,
             fontFamily = ViceSans,
@@ -436,7 +440,7 @@ private fun ReviewsBlock(reviews: List<PoiReview>) {
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Recensioni open data: Mangrove",
+            text = L10n.t("Recensioni open data: Mangrove"),
             color = HudStyle.Muted,
             fontSize = 10.sp,
             fontFamily = ViceSans,
@@ -453,7 +457,7 @@ private fun ReviewRow(review: PoiReview) {
                 Spacer(modifier = Modifier.width(6.dp))
             }
             Text(
-                text = review.author ?: "Anonimo",
+                text = review.author ?: L10n.t("Anonimo"),
                 color = HudStyle.Text,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -565,7 +569,7 @@ private fun formatRating(rating: Float): String =
     String.format(Locale.ITALY, "%.1f", rating)
 
 private fun formatReviewDate(timestampSeconds: Long): String =
-    SimpleDateFormat("dd MMM yyyy", Locale.ITALIAN).format(Date(timestampSeconds * 1000L))
+    SimpleDateFormat("dd MMM yyyy", L10n.locale).format(Date(timestampSeconds * 1000L))
 
 private fun dialNumber(context: Context, phone: String) {
     val number = phone.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }

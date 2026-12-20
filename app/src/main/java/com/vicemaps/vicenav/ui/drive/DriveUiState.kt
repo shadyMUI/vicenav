@@ -1,5 +1,8 @@
 package com.vicemaps.vicenav.ui.drive
 
+import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.AppLanguage
+import com.vicemaps.vicenav.trips.TripRecord
 import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.config.RecentDestination
 import com.vicemaps.vicenav.config.SavedPlace
@@ -36,6 +39,16 @@ data class DriveUiState(
     val isMockMode: Boolean = false,
     /** True once the saved settings (GPS or SIM mode...) have been applied at startup. */
     val settingsLoaded: Boolean = false,
+    /** Buildings at real height in 3D. */
+    val buildings3d: Boolean = true,
+    /** Guided trips, newest first. */
+    val trips: List<TripRecord> = emptyList(),
+    /** Trip history screen open. */
+    val tripHistoryOpen: Boolean = false,
+    /** Interface and voice language. */
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    /** Speed cameras along the active route, drawn on the map. */
+    val speedCameras: List<GeoPoint> = emptyList(),
     val isTracking: Boolean = false,
     val isFollowingCamera: Boolean = true,
     val hasLocationPermission: Boolean = false,

@@ -2,6 +2,8 @@ package com.vicemaps.vicenav.config
 
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.routing.TravelMode
+import com.vicemaps.vicenav.i18n.AppLanguage
+import com.vicemaps.vicenav.trips.TripRecord
 import kotlinx.serialization.Serializable
 
 /**
@@ -74,4 +76,10 @@ data class AppSettings(
     val savedPlaces: List<SavedPlace> = emptyList(),
     /** Selected map layer (Standard, Satellite, Transit, Bike). */
     val mapLayerMode: MapLayerMode = MapLayerMode.DEFAULT,
+    /** Buildings drawn at their real height (ON) or as low blocks (OFF). */
+    val buildings3d: Boolean = true,
+    /** Guided trips, newest first (kept only on the phone). */
+    val trips: List<TripRecord> = emptyList(),
+    /** Interface and voice language. */
+    val language: AppLanguage = AppLanguage.SYSTEM,
 )

@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -15,7 +16,7 @@ fun formatDistance(meters: Double): String {
     val safe = meters.coerceAtLeast(0.0)
     return when {
         safe < 1000.0 -> "${(safe / 10.0).roundToInt() * 10} m"
-        safe < 100_000.0 -> String.format(Locale.ITALIAN, "%.1f km", safe / 1000.0)
+        safe < 100_000.0 -> String.format(L10n.locale, "%.1f km", safe / 1000.0)
         else -> "${(safe / 1000.0).roundToInt()} km"
     }
 }

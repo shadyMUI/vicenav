@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.widget
 
+import com.vicemaps.vicenav.i18n.L10n
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -45,7 +46,7 @@ class NavigationWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_root, launch)
             if (state == null) {
                 views.setTextViewText(R.id.widget_title, "ViceNav")
-                views.setTextViewText(R.id.widget_instruction, "Nessuna navigazione attiva")
+                views.setTextViewText(R.id.widget_instruction, L10n.t("Nessuna navigazione attiva"))
                 views.setTextViewText(R.id.widget_eta, "")
             } else {
                 views.setTextViewText(R.id.widget_title, "→ ${state.destinationTitle}")

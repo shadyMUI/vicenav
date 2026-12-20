@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.drive
 
+import com.vicemaps.vicenav.i18n.L10n
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -143,6 +144,9 @@ private const val POI_ICON_LAYER_ID = "vicenav-poi-icons"
 private const val POI_SELECTED_LAYER_ID = "vicenav-poi-selected"
 private const val POI_SELECTED_SOURCE_ID = "vicenav-poi-selected-source"
 private const val SEARCH_PIN_SOURCE_ID = "vicenav-search-pin-source"
+private const val SPEED_CAMERA_SOURCE_ID = "vicenav-speed-camera-source"
+private const val SPEED_CAMERA_LAYER_ID = "vicenav-speed-camera-layer"
+private const val SPEED_CAMERA_IMAGE_ID = "vicenav-speed-camera-icon"
 private const val SEARCH_PIN_LAYER_ID = "vicenav-search-pin-layer"
 private const val SEARCH_PIN_IMAGE_ID = "vicenav-search-pin-icon"
 private const val SEARCH_PIN_TAP_TOLERANCE_DP = 22f
@@ -198,6 +202,10 @@ fun MapPanel(
     searchPins: List<PlaceSuggestion> = emptyList(),
     searchResultsFrameSeq: Int = 0,
     onSearchPinSelected: (PlaceSuggestion) -> Unit = {},
+    /** Buildings at their real height (true) or as low blocks (false). */
+    buildings3d: Boolean = true,
+    /** Speed cameras along the active route. */
+    speedCameras: List<GeoPoint> = emptyList(),
     safeTop: Dp = 128.dp,
     safeBottom: Dp = 100.dp,
     safeLeft: Dp = 20.dp,
@@ -368,7 +376,7 @@ fun MapPanel(
                         currentOnPoiSelected(
                             PoiSelection(
                                 name = PoiCatalog.displayName(feature.getStringProperty("name"), match),
-                                categoryLabel = match.category.label,
+                                categoryLabel = L10n.t(match.category.label),
                                 iconId = match.category.iconId,
                                 location = GeoPoint(point.latitude(), point.longitude()),
                             ),
@@ -437,6 +445,7 @@ fun MapPanel(
             installRouteLayers(style)
             installMarkerLayers(style)
             installSearchPinLayer(style, context)
+            installSpeedCameraLayer(style, context)
             installPlayerLayer(style, context)
             installOverlayMapLayers(style)
             applyMapLayerMode(style, currentMapLayerMode, currentIsNightTheme)
@@ -445,9 +454,20 @@ fun MapPanel(
     }
 
     // Toggle Satellite / Bike / Transit raster overlay layers, 3D buildings and label contrast.
-    LaunchedEffect(loadedStyle, mapLayerMode, isNightTheme) {
+    LaunchedEffect(loadedStyle, mapLayerMode, isNightTheme, buildings3d) {
         val style = loadedStyle ?: return@LaunchedEffect
         applyMapLayerMode(style, mapLayerMode, isNightTheme)
+        applyBuildingHeights(style, buildings3d, isNightTheme)
+    }
+
+    // Speed cameras of the active route as small square map markers.
+    LaunchedEffect(loadedStyle, speedCameras) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        style.getSourceAs<GeoJsonSource>(SPEED_CAMERA_SOURCE_ID)?.setGeoJson(
+            FeatureCollection.fromFeatures(
+                speedCameras.map { Feature.fromGeometry(Point.fromLngLat(it.lon, it.lat)) },
+            ),
+        )
     }
 
     // POI visibility: icons follow the persisted setting (hidden while search result pins are shown).
@@ -1411,6 +1431,110 @@ private fun applyMapLayerMode(style: Style, mode: MapLayerMode, isNight: Boolean
         PropertyFactory.textHaloColor(if (isSat) "#0B0C0E" else if (isNight) "#11141B" else "#F4F5F7"),
         PropertyFactory.textHaloWidth(if (isSat) 2.0f else 1.4f),
     )
+}
+
+/**
+ * Real building heights (ON) for a GTA-style 3D city in navigation, or the original low blocks
+ * (OFF) that keep the map flat and readable.
+ */
+private fun applyBuildingHeights(style: Style, realHeights: Boolean, isNight: Boolean) {
+    val layer = style.getLayer(BUILDING_3D_LAYER_ID) ?: return
+    if (realHeights) {
+        layer.setProperties(
+            PropertyFactory.fillExtrusionHeight(
+                Expression.min(Expression.literal(200f), Expression.coalesce(Expression.get("render_height"), Expression.literal(8f))),
+            ),
+            PropertyFactory.fillExtrusionBase(
+                Expression.min(Expression.literal(199f), Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0f))),
+            ),
+            PropertyFactory.fillExtrusionOpacity(
+                Expression.interpolate(
+                    Expression.linear(),
+                    Expression.zoom(),
+                    Expression.stop(14f, 0f),
+                    Expression.stop(15f, if (isNight) 0.85f else 0.8f),
+                ),
+            ),
+            PropertyFactory.fillExtrusionVerticalGradient(true),
+        )
+    } else {
+        val cap = if (isNight) 8f else 16f
+        val factor = if (isNight) 0.3f else 0.45f
+        layer.setProperties(
+            PropertyFactory.fillExtrusionHeight(
+                Expression.min(
+                    Expression.literal(cap),
+                    Expression.product(Expression.literal(factor), Expression.coalesce(Expression.get("render_height"), Expression.literal(6f))),
+                ),
+            ),
+            PropertyFactory.fillExtrusionBase(
+                Expression.min(
+                    Expression.literal(cap - 1f),
+                    Expression.product(Expression.literal(factor), Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0f))),
+                ),
+            ),
+            PropertyFactory.fillExtrusionOpacity(
+                Expression.interpolate(
+                    Expression.linear(),
+                    Expression.zoom(),
+                    Expression.stop(14f, 0f),
+                    Expression.stop(15f, if (isNight) 0.55f else 0.5f),
+                ),
+            ),
+            PropertyFactory.fillExtrusionVerticalGradient(false),
+        )
+    }
+}
+
+private fun installSpeedCameraLayer(style: Style, context: Context) {
+    if (style.getSource(SPEED_CAMERA_SOURCE_ID) == null) {
+        style.addSource(GeoJsonSource(SPEED_CAMERA_SOURCE_ID, FeatureCollection.fromFeatures(emptyList<Feature>())))
+    }
+    if (style.getImage(SPEED_CAMERA_IMAGE_ID) == null) {
+        style.addImage(SPEED_CAMERA_IMAGE_ID, createSpeedCameraBitmap(context))
+    }
+    if (style.getLayer(SPEED_CAMERA_LAYER_ID) == null) {
+        style.addLayer(
+            SymbolLayer(SPEED_CAMERA_LAYER_ID, SPEED_CAMERA_SOURCE_ID).withProperties(
+                PropertyFactory.iconImage(SPEED_CAMERA_IMAGE_ID),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+            ),
+        )
+    }
+}
+
+/** Dark square marker with a pink rim and a white speed camera, in the HUD style. */
+private fun createSpeedCameraBitmap(context: Context): Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (24f * density).toInt().coerceAtLeast(40)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.color = 0xF012151C.toInt()
+    canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = 2f * density
+    paint.color = 0xFFFF4D9E.toInt()
+    canvas.drawRect(density, density, size - density, size - density, paint)
+    val s = size.toFloat()
+    paint.color = 0xFFFFFFFF.toInt()
+    paint.strokeWidth = 1.6f * density
+    canvas.drawRect(s * 0.18f, s * 0.32f, s * 0.68f, s * 0.62f, paint)
+    canvas.drawCircle(s * 0.43f, s * 0.47f, s * 0.08f, paint)
+    paint.style = Paint.Style.FILL
+    val lens = android.graphics.Path().apply {
+        moveTo(s * 0.68f, s * 0.38f)
+        lineTo(s * 0.84f, s * 0.32f)
+        lineTo(s * 0.84f, s * 0.62f)
+        lineTo(s * 0.68f, s * 0.56f)
+        close()
+    }
+    canvas.drawPath(lens, paint)
+    paint.style = Paint.Style.STROKE
+    canvas.drawLine(s * 0.34f, s * 0.62f, s * 0.34f, s * 0.8f, paint)
+    return bitmap
 }
 
 private fun installSearchPinLayer(style: Style, context: Context) {

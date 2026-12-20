@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.map
 
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
 
 /**
@@ -254,7 +255,7 @@ object PoiCatalog {
 
     /** OSM name when present, otherwise the Italian default for the matched OSM value. */
     fun displayName(rawName: String?, match: PoiMatch): String =
-        rawName?.trim()?.takeIf { it.isNotEmpty() } ?: match.defaultName
+        rawName?.trim()?.takeIf { it.isNotEmpty() } ?: L10n.t(match.defaultName)
 }
 
 /**

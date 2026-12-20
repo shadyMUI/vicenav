@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.offline
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -144,7 +145,7 @@ fun OfflineMapsScreen(
                 topAccent = true,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             ) {
-                HudLabel(text = "Mappe offline", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                HudLabel(text = L10n.t("Mappe offline"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -161,7 +162,7 @@ fun OfflineMapsScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     HudLabel(
-                        text = "Raggio",
+                        text = L10n.t("Raggio"),
                         color = HudStyle.Muted,
                         fontSize = 12.sp,
                         letterSpacing = 0.8.sp,
@@ -188,7 +189,7 @@ fun OfflineMapsScreen(
                     ),
                 )
                 Text(
-                    text = "≈ $estimateTiles tile • ≈ ${String.format(Locale.ITALIAN, "%.0f", estimateMb)} MB  •  " +
+                    text = "≈ $estimateTiles tile • ≈ ${String.format(L10n.locale, "%.0f", estimateMb)} MB  •  " +
                         String.format(Locale.US, "%.4f, %.4f", centerPoint.lat, centerPoint.lon),
                     color = HudStyle.Muted,
                     fontSize = 12.sp,
@@ -199,7 +200,7 @@ fun OfflineMapsScreen(
                 if (offline.downloading) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Scaricamento ${offline.downloadedTiles} / ${offline.totalTiles}",
+                        text = L10n.f("Scaricamento {0} / {1}", offline.downloadedTiles, offline.totalTiles),
                         color = HudStyle.Text,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -232,11 +233,11 @@ fun OfflineMapsScreen(
                         .clickable(enabled = !offline.downloading, role = Role.Button) {
                             onDownload(centerPoint)
                         }
-                        .semantics { contentDescription = "Scarica area offline" },
+                        .semantics { contentDescription = L10n.t("Scarica area offline") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (offline.downloading) "SCARICAMENTO..." else "SCARICA AREA",
+                        text = if (offline.downloading) L10n.t("SCARICAMENTO...") else L10n.t("SCARICA AREA"),
                         color = if (offline.downloading) HudStyle.Muted else HudInk,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -246,7 +247,7 @@ fun OfflineMapsScreen(
                 if (offline.regions.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     HudLabel(
-                        text = "Aree scaricate",
+                        text = L10n.t("Aree scaricate"),
                         color = HudStyle.Muted,
                         fontSize = 12.sp,
                         letterSpacing = 0.8.sp,
@@ -258,7 +259,7 @@ fun OfflineMapsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Raggio ${region.radiusKm.toInt()} km • ${region.tiles} tile • " +
+                                    text = L10n.f("Raggio {0} km • {1} tile • ", region.radiusKm.toInt(), region.tiles) +
                                         formatSize(region.bytes),
                                     color = HudStyle.Text,
                                     fontSize = 13.sp,
@@ -280,7 +281,7 @@ fun OfflineMapsScreen(
                                     .clip(HudStyle.ChipShape)
                                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
                                     .clickable(role = Role.Button) { onDeleteRegion(region.id) }
-                                    .semantics { contentDescription = "Rimuovi area scaricata" },
+                                    .semantics { contentDescription = L10n.t("Rimuovi area scaricata") },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -296,7 +297,7 @@ fun OfflineMapsScreen(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Sposta la mappa per scegliere il centro. Senza rete restano visibili mappa e POI dell'area scaricata.",
+                    text = L10n.t("Sposta la mappa per scegliere il centro. Senza rete restano visibili mappa e POI dell'area scaricata."),
                     color = HudStyle.Muted,
                     fontSize = 11.sp,
                     fontFamily = ViceSans,
@@ -307,6 +308,6 @@ fun OfflineMapsScreen(
 }
 
 private fun formatSize(bytes: Long): String = when {
-    bytes >= 1_000_000L -> String.format(Locale.ITALIAN, "%.1f MB", bytes / 1_000_000f)
-    else -> String.format(Locale.ITALIAN, "%.0f KB", bytes / 1_000f)
+    bytes >= 1_000_000L -> String.format(L10n.locale, "%.1f MB", bytes / 1_000_000f)
+    else -> String.format(L10n.locale, "%.0f KB", bytes / 1_000f)
 }

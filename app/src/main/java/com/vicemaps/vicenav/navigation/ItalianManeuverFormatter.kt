@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.navigation
 
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.routing.model.RouteStep
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -18,6 +19,7 @@ object ItalianManeuverFormatter {
      * - < 200 m: multiples of 10 m ("80 m")
      */
     fun formatBannerDistance(meters: Double): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatBannerDistance(meters)
         val safe = meters.coerceAtLeast(0.0)
         return when {
             safe >= 10_000.0 -> "${(safe / 1000.0).roundToInt()} km"
@@ -33,6 +35,7 @@ object ItalianManeuverFormatter {
 
     /** Short banner text (max ~2 lines) paired with the maneuver icon. */
     fun formatBannerInstruction(step: RouteStep): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatBannerInstruction(step)
         val road = step.displayRoad
         val type = step.maneuverType.lowercase(Locale.ROOT)
         val modifier = step.maneuverModifier?.lowercase(Locale.ROOT)
@@ -106,6 +109,7 @@ object ItalianManeuverFormatter {
 
     /** Compact label for the "Poi:" sub-banner when the next maneuver is < 250 m away. */
     fun formatNextHint(step: RouteStep): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatNextHint(step)
         val road = step.displayRoad
         val type = step.maneuverType.lowercase(Locale.ROOT)
         if (type == "walk") return if (road.isNotEmpty()) "A piedi fino a $road" else "A piedi"
@@ -125,6 +129,7 @@ object ItalianManeuverFormatter {
      * "Tra 1 chilometro", "Tra 1,5 chilometri", "Tra 2 chilometri").
      */
     fun formatSpokenDistance(meters: Double): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatSpokenDistance(meters)
         val safe = meters.coerceAtLeast(0.0)
         return when {
             safe >= 1950.0 -> "Tra ${(safe / 1000.0).roundToInt()} chilometri"
@@ -152,6 +157,7 @@ object ItalianManeuverFormatter {
 
     /** Subtitle for a transit step telling the user where and after how many stops to get off. */
     fun formatTransitSubtext(step: RouteStep): String? {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatTransitSubtext(step)
         if (!step.maneuverType.equals("transit", ignoreCase = true)) return null
         val stop = step.transitAlightStop.trim()
         if (stop.isEmpty()) return null
@@ -164,7 +170,9 @@ object ItalianManeuverFormatter {
     }
 
     /** Side-of-road hint shown on arrival when the router provides left/right modifier. */
-    fun formatArrivalSide(modifier: String?): String? = when (modifier?.lowercase(Locale.ROOT)) {
+    fun formatArrivalSide(modifier: String?): String? = if (L10n.isEnglish) {
+        EnglishManeuverFormatter.formatArrivalSide(modifier)
+    } else when (modifier?.lowercase(Locale.ROOT)) {
         "right", "slight right", "sharp right" -> "La destinazione è sulla tua destra"
         "left", "slight left", "sharp left" -> "La destinazione è sulla tua sinistra"
         else -> null
@@ -172,6 +180,7 @@ object ItalianManeuverFormatter {
 
     /** Long-straight reassurance spoken on highway stretches (e.g. "Prosegui dritto per 3 chilometri su A4."). */
     fun formatContinueAnnouncement(meters: Double, road: String): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatContinueAnnouncement(meters, road)
         val safe = meters.coerceAtLeast(0.0)
         val span = if (safe >= 1_000.0) {
             val halfKm = ((safe / 500.0).roundToInt() * 0.5)
@@ -200,6 +209,7 @@ object ItalianManeuverFormatter {
         thresholdMeters: Int? = null,
         spokenDistanceMeters: Double? = null,
     ): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatTtsAnnouncement(step, thresholdMeters, spokenDistanceMeters)
         val prefix = when {
             spokenDistanceMeters != null -> formatSpokenDistance(spokenDistanceMeters)
             thresholdMeters == 2000 -> "Tra 2 chilometri"
@@ -230,7 +240,26 @@ object ItalianManeuverFormatter {
         }
     }
 
-    fun formatRerouteAnnouncement(): String = "Ricalcolo del percorso."
+    fun formatRerouteAnnouncement(): String = if (L10n.isEnglish) EnglishManeuverFormatter.formatRerouteAnnouncement() else "Ricalcolo del percorso."
+
+    /** "Autovelox tra 300 metri, limite 50." */
+    fun formatSpeedCameraAnnouncement(distanceMeters: Double, limitKmh: Int?): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatSpeedCameraAnnouncement(distanceMeters, limitKmh)
+        val rounded = ((distanceMeters / 50.0).roundToInt() * 50).coerceAtLeast(50)
+        val limit = limitKmh?.let { ", limite $it" }.orEmpty()
+        return "Autovelox tra $rounded metri$limit."
+    }
+
+    /** "Percorso più veloce disponibile, risparmi 4 minuti." */
+    fun formatFasterRouteAnnouncement(savingSeconds: Int): String {
+        if (L10n.isEnglish) return EnglishManeuverFormatter.formatFasterRouteAnnouncement(savingSeconds)
+        val minutes = (savingSeconds / 60.0).roundToInt().coerceAtLeast(1)
+        return if (minutes == 1) {
+            "Percorso più veloce disponibile, risparmi un minuto."
+        } else {
+            "Percorso più veloce disponibile, risparmi $minutes minuti."
+        }
+    }
 
     private fun ttsActionPhrase(step: RouteStep): String {
         val road = step.displayRoad

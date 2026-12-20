@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -107,7 +108,7 @@ fun TurnByTurnBanner(
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
-                                    text = "USCITA ${navigating.currentStep.exitCode}",
+                                    text = L10n.f("USCITA {0}", navigating.currentStep.exitCode),
                                     color = HudStyle.SelectedText,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
@@ -168,7 +169,7 @@ fun TurnByTurnBanner(
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Ricalcolo percorso...",
+                        text = L10n.t("Ricalcolo percorso..."),
                         color = HudStyle.Muted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -209,7 +210,7 @@ private fun NextManeuverSubBanner(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = "Poi",
+            text = L10n.t("Poi"),
             color = HudStyle.Muted,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,

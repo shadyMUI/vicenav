@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.search
 
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.map.PoiCatalog
 import kotlinx.coroutines.Dispatchers
@@ -539,9 +540,8 @@ class TilePoiSource(
 
         internal fun TilePoi.toSuggestion(near: GeoPoint): PlaceSuggestion {
             val match = PoiCatalog.resolve(subclass, className)
-            val label = SUBCLASS_LABELS[subclass]
-                ?: CLASS_LABELS[className]
-                ?: match?.category?.label
+            val label = (SUBCLASS_LABELS[subclass] ?: CLASS_LABELS[className] ?: match?.category?.label)
+                ?.let(L10n::t)
                 ?: subclass.replace('_', ' ').replaceFirstChar { it.uppercase() }
             val title = name ?: label
             return PlaceSuggestion(

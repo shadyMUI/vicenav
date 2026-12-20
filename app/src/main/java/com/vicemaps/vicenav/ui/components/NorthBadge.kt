@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -39,7 +40,7 @@ fun NorthBadge(
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = "Bussola, mappa a ${normalized.roundToInt()} gradi. Tocca per orientare a Nord"
+                contentDescription = L10n.f("Bussola, mappa a {0} gradi. Tocca per orientare a Nord", normalized.roundToInt())
             },
         contentAlignment = Alignment.Center,
     ) {

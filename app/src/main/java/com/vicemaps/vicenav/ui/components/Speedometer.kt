@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -52,7 +53,7 @@ fun Speedometer(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(
-            modifier = Modifier.semantics { contentDescription = "Velocità $value chilometri orari" },
+            modifier = Modifier.semantics { contentDescription = L10n.f("Velocità {0} chilometri orari", value) },
             horizontalAlignment = Alignment.Start,
         ) {
             OutlinedHudText(
@@ -92,7 +93,7 @@ fun SpeedLimitSign(
             .clip(CircleShape)
             .background(Color.White)
             .border(4.dp, if (speeding) Color(0xFFFF1744) else HudStyle.DangerRed, CircleShape)
-            .semantics { contentDescription = "Limite di velocità $limitKmh chilometri orari" },
+            .semantics { contentDescription = L10n.f("Limite di velocità {0} chilometri orari", limitKmh) },
         contentAlignment = Alignment.Center,
     ) {
         Text(

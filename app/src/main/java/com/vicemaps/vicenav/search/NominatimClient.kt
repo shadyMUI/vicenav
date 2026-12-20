@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.search
 
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
@@ -264,7 +265,7 @@ object NominatimParser {
             .joinToString(" ").ifBlank { null }
         val place = a.city ?: a.town ?: a.village ?: a.hamlet ?: a.suburb ?: a.county
         val osmTagKey = "${category.orEmpty()}:${type.orEmpty()}"
-        val fallbackTitle = if (name.isNullOrBlank()) UNNAMED_TAG_LABELS[osmTagKey] else null
+        val fallbackTitle = if (name.isNullOrBlank()) UNNAMED_TAG_LABELS[osmTagKey]?.let(L10n::t) else null
         val title = name?.takeIf { it.isNotBlank() }
             ?: fallbackTitle
             ?: streetLine

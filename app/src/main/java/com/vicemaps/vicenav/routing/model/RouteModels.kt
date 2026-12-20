@@ -69,4 +69,6 @@ data class RouteResult(
     val arrivalEpochMillis: Long? = null,
     /** Speed limit segments along the route polyline (populated asynchronously for car routes). */
     val speedLimits: List<SpeedLimitSegment> = emptyList(),
+    /** True when computed on the phone from the offline map tiles (approximate, no network). */
+    val isOffline: Boolean = false,
 )

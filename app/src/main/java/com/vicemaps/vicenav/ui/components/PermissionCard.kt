@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.ui.components
 
+import com.vicemaps.vicenav.i18n.L10n
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,22 +46,22 @@ fun PermissionCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Consenti la posizione per guidare con il GPS, oppure prova la guida simulata su un percorso di South Beach.",
+                text = L10n.t("Consenti la posizione per guidare con il GPS, oppure prova la guida simulata su un percorso di South Beach."),
                 color = HudStyle.Text,
                 fontSize = 16.sp,
                 lineHeight = 22.sp,
             )
             Spacer(modifier = Modifier.height(18.dp))
-            HudLabel(text = "Sorgente posizione", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            HudLabel(text = L10n.t("Sorgente posizione"), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             HudMenuRow(
-                label = "Attiva GPS",
-                value = "Posizione reale",
+                label = L10n.t("Attiva GPS"),
+                value = L10n.t("Posizione reale"),
                 highlighted = true,
                 onClick = onEnableGps,
             )
             HudMenuRow(
-                label = "Avvia simulazione",
+                label = L10n.t("Avvia simulazione"),
                 value = "South Beach",
                 onClick = onStartSimulation,
             )
