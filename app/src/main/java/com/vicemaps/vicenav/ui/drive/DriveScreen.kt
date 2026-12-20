@@ -10,6 +10,7 @@ import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -142,6 +144,19 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
         }
     }
 
+    // Location turned off in system settings: ask to turn it on with the system dialog.
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) viewModel.recenterCamera()
+    }
+    val promptEnableLocation: () -> Unit = {
+        requestLocationServices(
+            context = context,
+            onResolution = { request -> runCatching { locationSettingsLauncher.launch(request) } },
+        )
+    }
+
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
     var pendingGpsSwitch by remember { mutableStateOf(false) }
 
@@ -156,6 +171,29 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
             viewModel.setMockMode(false)
         }
         pendingGpsSwitch = false
+        if (granted) promptEnableLocation()
+    }
+
+    // Once per app launch, in GPS mode: if location is off, ask to turn it on.
+    var startupLocationChecked by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.settingsLoaded) {
+        if (!state.settingsLoaded || startupLocationChecked) return@LaunchedEffect
+        startupLocationChecked = true
+        if (!state.isMockMode && hasLocationPermission(context)) promptEnableLocation()
+    }
+
+    // Recenter button: in GPS mode first make sure location can actually be read.
+    val recenterWithLocationCheck: () -> Unit = {
+        if (!state.isMockMode) {
+            if (!hasLocationPermission(context)) {
+                permissionLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+            } else {
+                promptEnableLocation()
+            }
+        }
+        viewModel.recenterCamera()
     }
 
     LaunchedEffect(hasPermission) {
@@ -202,7 +240,7 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
             state = state,
             mapController = viewModel.mapController,
             actions = DriveActions(
-                onRecenter = viewModel::recenterCamera,
+                onRecenter = recenterWithLocationCheck,
                 onResetNorth = viewModel::resetNorth,
                 onUserGesture = viewModel::onUserGesture,
                 onMapLongPress = viewModel::onMapLongPress,
@@ -423,7 +461,13 @@ fun DriveScreen(
             overviewSeq = state.overviewSeq,
             cameraSwitch = state.cameraSwitch,
             poiIconsEnabled = state.poiIconsEnabled,
-            poiLabelsEnabled = nav is NavigationUiState.Explore || nav is NavigationUiState.Searching,
+            poiLabelsEnabled = true,
+            // The driving camera sits at zoom 15.8-17.8: show names from 15.5 so they do not vanish.
+            poiLabelMinZoom = if (nav is NavigationUiState.Navigating || nav is NavigationUiState.Arrived) {
+                NAV_POI_LABEL_MIN_ZOOM
+            } else {
+                DEFAULT_POI_LABEL_MIN_ZOOM
+            },
             poiClickEnabled = nav is NavigationUiState.Explore,
             selectedPoi = state.selectedPoi,
             poiFocusSeq = state.poiFocusSeq,
@@ -1284,4 +1328,49 @@ private fun hasLocationPermission(context: Context): Boolean =
 private fun searchAreaThresholdMeters(lat: Double, zoom: Double): Double {
     val metersPerPixel = 156_543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom)
     return (metersPerPixel * 140.0).coerceAtLeast(400.0)
+}
+
+private const val NAV_POI_LABEL_MIN_ZOOM = 15.5f
+private const val DEFAULT_POI_LABEL_MIN_ZOOM = 16.8f
+
+private fun isLocationEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(android.location.LocationManager::class.java) ?: return true
+    return androidx.core.location.LocationManagerCompat.isLocationEnabled(manager)
+}
+
+/**
+ * When location is turned off, shows the Google Play services "turn on location" dialog through
+ * [onResolution]; without Play services opens the system location settings instead.
+ */
+private fun requestLocationServices(context: Context, onResolution: (IntentSenderRequest) -> Unit) {
+    if (isLocationEnabled(context)) return
+    val request = com.google.android.gms.location.LocationSettingsRequest.Builder()
+        .addLocationRequest(
+            com.google.android.gms.location.LocationRequest.Builder(
+                com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                1_000L,
+            ).build(),
+        )
+        .setAlwaysShow(true)
+        .build()
+    val openSettings = {
+        runCatching {
+            context.startActivity(
+                Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        Unit
+    }
+    runCatching {
+        com.google.android.gms.location.LocationServices.getSettingsClient(context)
+            .checkLocationSettings(request)
+            .addOnFailureListener { error ->
+                if (error is com.google.android.gms.common.api.ResolvableApiException) {
+                    onResolution(IntentSenderRequest.Builder(error.resolution).build())
+                } else {
+                    openSettings()
+                }
+            }
+    }.onFailure { openSettings() }
 }

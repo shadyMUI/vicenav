@@ -175,6 +175,7 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                     savedPlaces = settings.savedPlaces,
                     mapLayerMode = settings.mapLayerMode,
                     isMockMode = settings.mockMode,
+                    settingsLoaded = true,
                     poiIconsEnabled = settings.poiIconsEnabled,
                     routeOverlay = if (settings.mockMode) loopOverlay else null,
                 )

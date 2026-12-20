@@ -179,6 +179,8 @@ fun MapPanel(
     cameraSwitch: CameraSwitchRequest? = null,
     poiIconsEnabled: Boolean,
     poiLabelsEnabled: Boolean,
+    /** Zoom from which POI names are drawn; lower while driving so names stay under the icons. */
+    poiLabelMinZoom: Float = POI_LABEL_MIN_ZOOM,
     poiClickEnabled: Boolean,
     selectedPoi: PoiSelection?,
     poiFocusSeq: Int,
@@ -450,12 +452,16 @@ fun MapPanel(
 
     // POI visibility: icons follow the persisted setting (hidden while search result pins are shown).
     val hasSearchPins = searchPins.isNotEmpty()
-    LaunchedEffect(loadedStyle, poiIconsEnabled, poiLabelsEnabled, selectedPoi, hasSearchPins) {
+    LaunchedEffect(loadedStyle, poiIconsEnabled, poiLabelsEnabled, poiLabelMinZoom, selectedPoi, hasSearchPins) {
         val style = loadedStyle ?: return@LaunchedEffect
         style.getLayer(POI_ICON_LAYER_ID)?.setProperties(
             PropertyFactory.visibility(if (poiIconsEnabled && !hasSearchPins) Property.VISIBLE else Property.NONE),
             PropertyFactory.textField(
-                if (poiIconsEnabled && poiLabelsEnabled && !hasSearchPins) poiLabelExpression() else Expression.literal(""),
+                if (poiIconsEnabled && poiLabelsEnabled && !hasSearchPins) {
+                    poiLabelExpression(poiLabelMinZoom)
+                } else {
+                    Expression.literal("")
+                },
             ),
         )
         style.getLayer(POI_SELECTED_LAYER_ID)?.setProperties(
@@ -1173,11 +1179,11 @@ private fun installPoiLayers(
     }
 }
 
-/** POI names appear only from zoom 16.8; below that an empty string leaves just the icon. */
-private fun poiLabelExpression(): Expression = Expression.step(
+/** POI names appear only from [minZoom] (16.8 by default); below that only the icon is drawn. */
+private fun poiLabelExpression(minZoom: Float = POI_LABEL_MIN_ZOOM): Expression = Expression.step(
     Expression.zoom(),
     Expression.literal(""),
-    Expression.stop(POI_LABEL_MIN_ZOOM, Expression.get("name")),
+    Expression.stop(minZoom, Expression.get("name")),
 )
 
 /**

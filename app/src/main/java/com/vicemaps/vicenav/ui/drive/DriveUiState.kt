@@ -34,6 +34,8 @@ data class DriveUiState(
     val vehicle: VehicleState? = null,
     val stats: TripStats = TripStats(),
     val isMockMode: Boolean = false,
+    /** True once the saved settings (GPS or SIM mode...) have been applied at startup. */
+    val settingsLoaded: Boolean = false,
     val isTracking: Boolean = false,
     val isFollowingCamera: Boolean = true,
     val hasLocationPermission: Boolean = false,
