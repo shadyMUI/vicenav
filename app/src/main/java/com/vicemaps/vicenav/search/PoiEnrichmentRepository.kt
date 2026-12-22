@@ -1,6 +1,7 @@
 package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
 import kotlinx.coroutines.async
@@ -26,7 +27,7 @@ import kotlin.math.cos
  * Keyless open-data enrichment for a tapped POI:
  * - photos of the place from Wikimedia Commons (article/Files named after the place), otherwise
  *   street-level photos from Panoramax, otherwise nearby Wikimedia Commons photos,
- * - a short info summary from the nearest Italian Wikipedia article, when one matches,
+ * - a short info summary from the nearest Wikipedia article in the app language, or in Italian,
  * - open reviews from Mangrove (reviews near the POI, filtered by place name or very close).
  *
  * Every source is best effort: any failure returns an empty value so the card still shows
@@ -110,12 +111,19 @@ class PoiEnrichmentRepository(
         return parsePanoramaxPhotos(body)
     }
 
+    /** Article in the app language; the Italian Wikipedia, richer on Italian places, is the backup. */
     private suspend fun fetchArticle(location: GeoPoint, name: String): PoiArticle? {
-        val searchBody = client.getText(buildWikipediaSearchUrl(location))
-        val title = pickWikipediaTitle(parseWikipediaCandidates(searchBody), name) ?: return null
-        val summaryBody = client.getText(buildWikipediaSummaryUrl(title))
-        return parseArticleSummary(summaryBody)
+        for (language in setOf(L10n.current.code, ITALIAN_CODE)) {
+            val searchBody = client.getText(buildWikipediaSearchUrl(location, language))
+            val title = pickWikipediaTitle(parseWikipediaCandidates(searchBody), name) ?: continue
+            return parseArticleSummary(client.getText(buildWikipediaSummaryUrl(title, language)))
+        }
+        return null
     }
+
+    /** Same Wikipedia endpoint on the site of [language]. */
+    private fun HttpUrl.inLanguage(language: String): HttpUrl =
+        if (host == "$ITALIAN_CODE.wikipedia.org") newBuilder().host("$language.wikipedia.org").build() else this
 
     private suspend fun fetchReviews(location: GeoPoint, name: String): List<PoiReview> {
         val body = client.getText(buildReviewsUrl(location))
@@ -168,8 +176,8 @@ class PoiEnrichmentRepository(
             .build()
     }
 
-    internal fun buildWikipediaSearchUrl(location: GeoPoint): HttpUrl =
-        wikipediaApiEndpoint.newBuilder()
+    internal fun buildWikipediaSearchUrl(location: GeoPoint, language: String = ITALIAN_CODE): HttpUrl =
+        wikipediaApiEndpoint.inLanguage(language).newBuilder()
             .addQueryParameter("action", "query")
             .addQueryParameter("format", "json")
             .addQueryParameter("list", "geosearch")
@@ -178,8 +186,8 @@ class PoiEnrichmentRepository(
             .addQueryParameter("gslimit", "5")
             .build()
 
-    internal fun buildWikipediaSummaryUrl(title: String): HttpUrl =
-        wikipediaSummaryEndpoint.newBuilder()
+    internal fun buildWikipediaSummaryUrl(title: String, language: String = ITALIAN_CODE): HttpUrl =
+        wikipediaSummaryEndpoint.inLanguage(language).newBuilder()
             .addPathSegment(title.replace(' ', '_'))
             .build()
 
@@ -362,6 +370,7 @@ class PoiEnrichmentRepository(
         const val REVIEW_RADIUS_METERS = 100
         const val REVIEW_NAME_RADIUS_METERS = 120.0
         const val REVIEW_SAME_SPOT_METERS = 40.0
+        private const val ITALIAN_CODE = "it"
         private const val METERS_PER_DEGREE = 111_320.0
         private const val PANORAMAX_VIEWER_URL = "https://api.panoramax.xyz/#focus=pic&pic="
         private val ALLOWED_MIMES = setOf("image/jpeg", "image/png", "image/webp", "image/gif")

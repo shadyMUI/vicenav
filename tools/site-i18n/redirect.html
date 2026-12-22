@@ -1,0 +1,11 @@
+<script>
+  // Lingua scelta dal visitatore (resta nel suo browser) o, la prima volta, quella del browser.
+  (() => {
+    const known = ["it", "en", "es", "fr", "de", "pt"];
+    let saved = null;
+    try { saved = localStorage.getItem("vicenav-lang"); } catch {}
+    const asked = (navigator.languages || [navigator.language || ""]).map(l => l.slice(0, 2).toLowerCase());
+    const lang = known.includes(saved) ? saved : asked.find(l => known.includes(l)) || "en";
+    if (lang !== "it") location.replace(lang + "/" + location.hash);
+  })();
+</script>

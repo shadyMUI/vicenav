@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="navigation_widget_description">Manobra atual e hora de chegada, com os botões Buscar, Casa e Trabalho</string>
+    <string name="widget_idle">ViceNav • Nenhuma navegação ativa</string>
+    <string name="widget_search">BUSCAR</string>
+    <string name="widget_home">CASA</string>
+    <string name="widget_work">TRABALHO</string>
+    <string name="shortcut_search_short">Buscar</string>
+    <string name="shortcut_search_long">Buscar destino</string>
+    <string name="shortcut_home_short">Casa</string>
+    <string name="shortcut_home_long">Navegar para casa</string>
+    <string name="shortcut_work_short">Trabalho</string>
+    <string name="shortcut_work_long">Navegar para o trabalho</string>
+</resources>

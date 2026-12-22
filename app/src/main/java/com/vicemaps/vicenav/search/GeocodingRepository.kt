@@ -1,6 +1,7 @@
 package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.AppLanguage
 import com.vicemaps.vicenav.i18n.EnglishTexts
 import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.net.HttpStatusException
@@ -75,7 +76,7 @@ data class CategoryMatch(
 )
 
 /**
- * Italian and English generic place terms resolved to nearby POI categories.
+ * Generic place terms, in Italian, in English and in the app language, resolved to nearby POI categories.
  *
  * A keyword can map to several categories at once (like Google Maps: "cibo" shows restaurants,
  * supermarkets, fast food, bakeries and ice cream shops). Matching ignores accents, articles and
@@ -89,6 +90,18 @@ object NearbyCategories {
         "vicino a me", "qui vicino", "nei dintorni", "nelle vicinanze", "in zona", "dintorni",
         "vicino", "vicini", "vicina", "vicine", "intorno",
         "near me", "nearby", "around me", "around",
+    )
+    private val localProximityPhrases = mapOf(
+        AppLanguage.SPANISH to listOf("mas cercano", "mas cercana", "mas cerca", "cerca de mi", "cerca de aqui", "por aqui", "cerca", "cercano", "cercana", "cercanos", "cercanas"),
+        AppLanguage.FRENCH to listOf("le plus proche", "la plus proche", "les plus proches", "pres de moi", "pres d ici", "autour de moi", "a proximite", "a cote", "proche", "proches"),
+        AppLanguage.GERMAN to listOf("in meiner nahe", "in der nahe", "in der umgebung", "nahe", "nachste", "nachster", "nachstes"),
+        AppLanguage.PORTUGUESE to listOf("mais proximo", "mais proxima", "perto de mim", "perto daqui", "por aqui", "perto", "proximo", "proxima", "proximos", "proximas"),
+    )
+    private val localFillerWords = mapOf(
+        AppLanguage.SPANISH to setOf("el", "los", "las", "de", "en", "donde", "hay", "mejor", "mejores", "buen", "bueno", "abierto", "abierta", "abiertos", "ahora", "buscar", "encontrar"),
+        AppLanguage.FRENCH to setOf("les", "des", "du", "de", "d", "en", "ou", "trouver", "meilleur", "meilleurs", "meilleure", "bon", "bonne", "ouvert", "ouverte", "ouverts", "maintenant", "chercher"),
+        AppLanguage.GERMAN to setOf("der", "die", "das", "ein", "eine", "einen", "wo", "ist", "beste", "bester", "bestes", "gute", "guter", "gutes", "offen", "geoffnet", "jetzt", "suche", "finde"),
+        AppLanguage.PORTUGUESE to setOf("o", "os", "as", "um", "uma", "do", "da", "de", "em", "no", "na", "onde", "tem", "melhor", "melhores", "bom", "boa", "aberto", "aberta", "abertos", "agora", "buscar", "procurar"),
     )
     private val fillerWords = setOf(
         "un", "uno", "una", "il", "lo", "la", "l", "i", "gli", "le",
@@ -324,14 +337,42 @@ object NearbyCategories {
         add(listOf(hotel, restaurant, bar), "vacanza", "weekend")
     }
 
+    /** A keyword of the app language: [label] is its text, or the Italian text it translates. */
+    private class LocalKeyword(val categories: List<NearbyPlaceCategory>, val label: String)
+
+    private val localKeywords = ConcurrentHashMap<AppLanguage, Map<String, LocalKeyword>>()
+
+    /** Translated keywords of the app language, on top of the Italian and English ones above. */
+    private fun localKeywords(): Map<String, LocalKeyword> = localKeywords.getOrPut(L10n.current) { buildLocalKeywords(L10n.current) }
+
+    private fun buildLocalKeywords(language: AppLanguage): Map<String, LocalKeyword> = buildMap {
+        val texts = L10n.texts(language)
+        for ((alias, label) in aliasLabels) {
+            val key = normalize(texts[label] ?: continue)
+            val categories = aliases.getValue(alias)
+            // "Ristoranti" and "Ristorazione" can share one translation: the narrower meaning wins.
+            val known = this[key]
+            if (known == null || categories.size < known.categories.size) put(key, LocalKeyword(categories, label))
+        }
+        for ((italian, words) in L10n.searchKeywords(language)) {
+            val categories = aliases[normalize(italian)] ?: continue
+            for (word in words) {
+                putIfAbsent(normalize(word), LocalKeyword(categories, word.replaceFirstChar { it.uppercase() }))
+            }
+        }
+    }
+
+    private fun keywordCategories(normalized: String): List<NearbyPlaceCategory>? =
+        localKeywords()[normalized]?.categories ?: aliases[normalized]
+
     /** Resolves [query] to nearby categories, noting whether typo correction was needed. */
     fun match(query: String): CategoryMatch? {
         val norm = normalize(query)
         if (norm.isEmpty()) return null
-        aliases[norm]?.let { return CategoryMatch(it, norm, exact = true) }
+        keywordCategories(norm)?.let { return CategoryMatch(it, norm, exact = true) }
         val stripped = stripFillers(stripProximity(norm))
         if (stripped.isEmpty()) return null
-        aliases[stripped]?.let { return CategoryMatch(it, stripped, exact = true) }
+        keywordCategories(stripped)?.let { return CategoryMatch(it, stripped, exact = true) }
         return fuzzyMatch(stripped)?.let { (alias, categories) -> CategoryMatch(categories, alias, exact = false) }
     }
 
@@ -352,7 +393,7 @@ object NearbyCategories {
         val typed = normalize(query)
         val norm = stripProximity(typed)
         if (norm.length < 2) return emptyList()
-        aliases[norm]?.let { categories ->
+        keywordCategories(norm)?.let { categories ->
             return if (typed.length < GeocodingRepository.MIN_QUERY_LENGTH) listOf(canonicalLabel(categories)) else emptyList()
         }
         val seen = HashSet<List<NearbyPlaceCategory>>()
@@ -360,6 +401,10 @@ object NearbyCategories {
         fun offer(alias: String, categories: List<NearbyPlaceCategory>) {
             if (out.size < max && seen.add(categories)) out.add(displayLabel(alias, categories))
         }
+        localKeywords().entries
+            .filter { it.key.startsWith(norm) }
+            .sortedWith(compareBy({ it.key.length }, { it.key }))
+            .forEach { if (out.size < max && seen.add(it.value.categories)) out.add(it.value.label) }
         aliases.entries
             .filter { it.key.startsWith(norm) }
             .sortedWith(compareBy<Map.Entry<String, List<NearbyPlaceCategory>>> { it.key.length }.thenBy { it.key })
@@ -371,10 +416,11 @@ object NearbyCategories {
     /** Every keyword, normalized (for tests). */
     internal val keywords: Set<String> get() = aliases.keys
 
-    /** The keyword itself; in English, the main label of its category when it has no translation. */
+    /** The keyword itself; outside Italian, the main label of its category when it has no translation. */
     private fun displayLabel(alias: String, categories: List<NearbyPlaceCategory>): String {
+        localKeywords()[alias]?.takeIf { it.categories == categories }?.let { return it.label }
         val label = aliasLabels[alias] ?: alias
-        return if (L10n.isEnglish && label !in EnglishTexts.map) canonicalLabel(categories) else label
+        return if (!L10n.isItalian && label !in EnglishTexts.map) canonicalLabel(categories) else label
     }
 
     /** Main label of [categories], itself a keyword: the category name, or a group's first keyword. */
@@ -390,7 +436,7 @@ object NearbyCategories {
         var changed = true
         while (changed) {
             changed = false
-            for (phrase in proximityPhrases) {
+            for (phrase in localProximityPhrases[L10n.current].orEmpty() + proximityPhrases) {
                 if (current.endsWith(" $phrase")) {
                     current = current.removeSuffix(" $phrase").trim()
                     changed = true
@@ -403,8 +449,10 @@ object NearbyCategories {
         return current
     }
 
-    private fun stripFillers(normalized: String): String =
-        normalized.split(' ').filter { it.isNotEmpty() && it !in fillerWords }.joinToString(" ")
+    private fun stripFillers(normalized: String): String {
+        val local = localFillerWords[L10n.current].orEmpty()
+        return normalized.split(' ').filter { it.isNotEmpty() && it !in fillerWords && it !in local }.joinToString(" ")
+    }
 
     /**
      * Tolerates small typos: aliases up to 4 characters must match exactly, 5-7 characters allow
@@ -414,7 +462,8 @@ object NearbyCategories {
         var bestDistance = Int.MAX_VALUE
         var bestKey: String? = null
         var best: List<NearbyPlaceCategory>? = null
-        for ((key, categories) in aliases) {
+        val local = localKeywords().mapValues { it.value.categories }
+        for ((key, categories) in local.entries.asSequence().map { it.toPair() } + aliases.entries.map { it.toPair() }) {
             val allowed = allowedTypos(key.length)
             if (allowed == 0 || abs(key.length - text.length) > allowed) continue
             val distance = editDistance(text, key)
@@ -459,6 +508,8 @@ object NearbyCategories {
     internal fun normalize(query: String): String =
         Normalizer.normalize(query.trim().lowercase(Locale.ITALIAN), Normalizer.Form.NFD)
             .replace(combiningMarks, "")
+            .replace("ß", "ss")
+            .replace("œ", "oe")
             .replace(nonAlnum, " ")
             .replace(whitespace, " ")
             .trim()

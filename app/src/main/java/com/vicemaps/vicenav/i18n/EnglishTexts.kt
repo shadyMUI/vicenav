@@ -16,6 +16,7 @@ internal object EnglishTexts {
         "Tema mappa" to "Map theme",
         "Guida vocale" to "Voice guidance",
         "Icone POI" to "POI icons",
+        "On" to "On",
         "Off" to "Off",
         "Mostra icone POI" to "Show POI icons",
         "Nascondi icone POI" to "Hide POI icons",
@@ -464,7 +465,7 @@ internal object EnglishTexts {
         "Dettagli chiusi" to "Details closed",
         "Distanza" to "Distance",
         "Elimina" to "Delete",
-        "Fine" to "Done",
+        "Fine" to "End",
         "Massima" to "Top speed",
         "Media" to "Average",
         "Nome del luogo" to "Place name",
@@ -485,5 +486,28 @@ internal object EnglishTexts {
         "Volume della voce" to "Voice volume",
         "Volume voce" to "Voice volume",
         "Volume voce {0} per cento" to "Voice volume {0} percent",
+
+        // Opening hours ({0} = time, {1} = weekday) and car travel mode
+        "Aperto 24 ore su 24" to "Open 24 hours",
+        "Aperto · chiude alle {0}" to "Open · closes at {0}",
+        "Aperto · chiude domani alle {0}" to "Open · closes tomorrow at {0}",
+        "Aperto · chiude {1} alle {0}" to "Open · closes {1} at {0}",
+        "Chiuso" to "Closed",
+        "Chiuso · apre alle {0}" to "Closed · opens at {0}",
+        "Chiuso · apre domani alle {0}" to "Closed · opens tomorrow at {0}",
+        "Chiuso · apre {1} alle {0}" to "Closed · opens {1} at {0}",
+        "lun" to "Mon",
+        "mar" to "Tue",
+        "mer" to "Wed",
+        "gio" to "Thu",
+        "ven" to "Fri",
+        "sab" to "Sat",
+        "dom" to "Sun",
+        "Automobile" to "Car",
+
+        // Units
+        "{0} GB" to "{0} GB",
+        "{0} MB" to "{0} MB",
+        "{0} KB" to "{0} KB",
     )
 }

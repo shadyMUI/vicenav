@@ -34,6 +34,17 @@ class ResourceStringsTest {
     }
 
     @Test
+    fun `every app language has its resources and is offered in the system settings`() {
+        val codes = AppLanguage.entries.map { it.code }.filter { it.isNotEmpty() }.toSet()
+        assertEquals(codes, elements(res.resolve("xml/locales_config.xml"), "locale").map { it.getAttribute("android:name") }.toSet())
+        for (code in codes - "en") {
+            val texts = strings("values-$code")
+            assertEquals(code, strings("values").keys, texts.keys)
+            assertTrue(code, texts.values.none { it.isBlank() })
+        }
+    }
+
+    @Test
     fun `launcher shortcuts use the same actions as the widget`() {
         val shortcuts = elements(res.resolve("xml/shortcuts.xml"), "intent").map { it.getAttribute("android:action") }
         assertEquals(listOf(LaunchActions.SEARCH, LaunchActions.HOME, LaunchActions.WORK), shortcuts)

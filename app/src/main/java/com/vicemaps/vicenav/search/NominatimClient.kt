@@ -1,7 +1,7 @@
 package com.vicemaps.vicenav.search
 
-import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.net.HttpStatusException
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
@@ -129,7 +129,7 @@ class NominatimClient(
         .addQueryParameter("q", query)
         .addQueryParameter("format", "jsonv2")
         .addQueryParameter("addressdetails", "1")
-        .addQueryParameter("accept-language", "it")
+        .addQueryParameter("accept-language", L10n.current.code)
         .addQueryParameter("limit", limit.coerceIn(1, MAX_LIMIT).toString())
         .apply {
             if (near != null && radiusMeters != null) {
@@ -144,7 +144,7 @@ class NominatimClient(
         .addQueryParameter("lon", String.format(Locale.US, "%.6f", location.lon))
         .addQueryParameter("format", "jsonv2")
         .addQueryParameter("addressdetails", "1")
-        .addQueryParameter("accept-language", "it")
+        .addQueryParameter("accept-language", L10n.current.code)
         .addQueryParameter("zoom", "18")
         .build()
 

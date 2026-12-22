@@ -214,7 +214,7 @@ fun QuickSettingsPanel(
     ) {
         HudLabel(text = L10n.t("Lingua"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
-            labels = listOf(L10n.t("Auto"), "Italiano", "English"),
+            labels = AppLanguage.entries.map { it.nativeName.ifEmpty { L10n.t("Auto") } },
             selectedIndex = language.ordinal,
             onSelect = { index -> onSelectLanguage(AppLanguage.entries[index]) },
         )
@@ -245,7 +245,7 @@ fun QuickSettingsPanel(
         Spacer(modifier = Modifier.height(6.dp))
         HudLabel(text = L10n.t("Icone POI"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
-            labels = listOf("On", L10n.t("Off")),
+            labels = listOf(L10n.t("On"), L10n.t("Off")),
             selectedIndex = if (poiIconsEnabled) 0 else 1,
             onSelect = { index -> onTogglePoiIcons(index == 0) },
             descriptions = listOf(L10n.t("Mostra icone POI"), L10n.t("Nascondi icone POI")),
@@ -254,7 +254,7 @@ fun QuickSettingsPanel(
         Spacer(modifier = Modifier.height(6.dp))
         HudLabel(text = L10n.t("Animazione camera"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
-            labels = listOf("On", L10n.t("Off")),
+            labels = listOf(L10n.t("On"), L10n.t("Off")),
             selectedIndex = if (cameraSwitchAnimation) 0 else 1,
             onSelect = { index -> onToggleCameraSwitchAnimation(index == 0) },
             descriptions = listOf(L10n.t("Animazione camera attiva"), L10n.t("Animazione camera disattivata")),
@@ -263,7 +263,7 @@ fun QuickSettingsPanel(
         Spacer(modifier = Modifier.height(6.dp))
         HudLabel(text = L10n.t("Edifici 3D"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
-            labels = listOf("On", L10n.t("Off")),
+            labels = listOf(L10n.t("On"), L10n.t("Off")),
             selectedIndex = if (buildings3d) 0 else 1,
             onSelect = { index -> onToggleBuildings3d(index == 0) },
             descriptions = listOf(L10n.t("Edifici alla loro altezza reale"), L10n.t("Edifici bassi")),
@@ -306,6 +306,10 @@ fun QuickSettingsPanel(
 }
 
 // endregion
+
+/** "Auto" is both the automatic setting and the car in Italian, but not in the other languages. */
+private fun travelModeText(mode: TravelMode, label: String): String =
+    if (mode == TravelMode.CAR && !L10n.isItalian) L10n.t("Automobile") else L10n.t(label)
 
 private val VOICE_VOLUMES = listOf(0.4f, 0.7f, 1f)
 
@@ -1038,11 +1042,13 @@ private fun TravelModeSelector(
     ) {
         TravelMode.entries.forEach { mode ->
             val isSelected = mode == selected
+            val label = travelModeText(mode, mode.chipLabel)
             Row(
                 modifier = Modifier
-                    .weight(1f)
+                    // Longer words ("Transports") get more room, so none is cut.
+                    .weight(4f + label.length)
                     .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(mode) })
-                    .semantics { contentDescription = L10n.f("Percorso in {0}", if (L10n.isEnglish && mode == TravelMode.CAR) "Car" else L10n.t(mode.label)) }
+                    .semantics { contentDescription = L10n.f("Percorso in {0}", travelModeText(mode, mode.label)) }
                     .chipTouchTarget(36.dp)
                     .clip(HudStyle.ChipShape)
                     .background(if (isSelected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
@@ -1060,7 +1066,7 @@ private fun TravelModeSelector(
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (L10n.isEnglish && mode == TravelMode.CAR) "Car" else L10n.t(mode.chipLabel),
+                    text = label,
                     color = if (isSelected) HudStyle.SelectedText else HudStyle.Text,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,

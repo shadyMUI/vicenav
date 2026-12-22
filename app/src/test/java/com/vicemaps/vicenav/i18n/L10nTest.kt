@@ -20,9 +20,14 @@ class L10nTest {
     fun `system language follows the phone and explicit choices win`() {
         assertFalse(L10n.resolveEnglish(AppLanguage.SYSTEM, Locale.ITALY))
         assertTrue(L10n.resolveEnglish(AppLanguage.SYSTEM, Locale.US))
-        assertTrue(L10n.resolveEnglish(AppLanguage.SYSTEM, Locale.GERMANY))
+        assertTrue(L10n.resolveEnglish(AppLanguage.SYSTEM, Locale.JAPAN))
         assertFalse(L10n.resolveEnglish(AppLanguage.ITALIAN, Locale.US))
         assertTrue(L10n.resolveEnglish(AppLanguage.ENGLISH, Locale.ITALY))
+        assertEquals(AppLanguage.GERMAN, L10n.resolve(AppLanguage.SYSTEM, Locale.GERMANY))
+        assertEquals(AppLanguage.FRENCH, L10n.resolve(AppLanguage.SYSTEM, Locale.CANADA_FRENCH))
+        assertEquals(AppLanguage.SPANISH, L10n.resolve(AppLanguage.SYSTEM, Locale("es", "MX")))
+        assertEquals(AppLanguage.PORTUGUESE, L10n.resolve(AppLanguage.SYSTEM, Locale("pt", "PT")))
+        assertEquals(AppLanguage.PORTUGUESE, L10n.resolve(AppLanguage.PORTUGUESE, Locale.ITALY))
     }
 
     @Test
@@ -58,6 +63,29 @@ class L10nTest {
         }
         assertTrue("Missing English texts:\n" + missing.joinToString("\n"), missing.isEmpty())
         assertTrue("No translated text found in the sources", checked > 100)
+    }
+
+    private val translated = AppLanguage.entries - setOf(AppLanguage.SYSTEM, AppLanguage.ITALIAN, AppLanguage.ENGLISH)
+
+    @Test
+    fun `every language has the same texts and placeholders as English`() {
+        val number = Regex("""\{\d\}""")
+        fun placeholders(text: String) = number.findAll(text).map { it.value }.toSortedSet()
+        for (language in translated) {
+            val texts = L10n.texts(language)
+            assertEquals("$language keys", EnglishTexts.map.keys, texts.keys)
+            for ((key, text) in texts) {
+                assertTrue("$language: $key is blank", text.isNotBlank())
+                assertEquals("$language: $key", placeholders(key), placeholders(text))
+                assertEquals("$language: $key ends with a space", key.endsWith(" "), text.endsWith(" "))
+            }
+        }
+    }
+
+    @Test
+    fun `placeholders inside a name are left alone`() {
+        L10n.apply(AppLanguage.ITALIAN)
+        assertEquals("Usa la corsia {1} di 2, da sinistra", L10n.f("Usa la corsia {0} di {1}, da sinistra", "{1}", 2))
     }
 
     /** Texts that reach [L10n.t] through a variable, which the scan above cannot see. */

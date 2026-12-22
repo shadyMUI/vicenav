@@ -49,7 +49,7 @@ fun dialableDigits(phone: String): String =
 // region Search
 
 /** Speech recognition language matching the app language. */
-fun speechLanguageTag(): String = if (L10n.isEnglish) "en-GB" else "it-IT"
+fun speechLanguageTag(): String = L10n.locale.toLanguageTag()
 
 /** Map distance after which "Cerca in questa zona" appears: about a third of the screen width. */
 fun searchAreaThresholdMeters(lat: Double, zoom: Double): Double {

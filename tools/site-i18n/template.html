@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{redirect}}
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<meta name="theme-color" content="#4b3f86">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{url}}">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{og_description}}">
+<meta property="og:image" content="https://shadymui.github.io/vicenav/art/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="{{url}}">
+{{alternates}}
+<link rel="icon" href="{{root}}art/icon.svg" type="image/svg+xml">
+<link rel="preload" href="{{root}}fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{{root}}fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: "Outfit"; src: url({{root}}fonts/outfit.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Sofia Sans Extra Condensed"; src: url({{root}}fonts/sofia-sans-extra-condensed.woff2) format("woff2"); font-weight: 1 1000; font-display: swap; }
+
+  :root {
+    color-scheme: dark;
+    --night: #140f2b;      /* fondo pagina */
+    --route: #ff4d9e;      /* la linea del percorso */
+    --blush: #ffb3c9;      /* pulsanti */
+    --cream: #fff6cf;      /* titoli */
+    --lilac: #d8cff5;      /* testo */
+    --ink: #1a0f33;        /* bordi e testo su chiaro */
+    --side: clamp(20px, 5vw, 80px);
+    --poster: "Sofia Sans Extra Condensed", "Barlow Condensed", Impact, sans-serif;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--night);
+    color: var(--lilac);
+    font: 400 clamp(17px, 1.25vw, 20px)/1.5 "Outfit", system-ui, sans-serif;
+    overflow-x: hidden;
+  }
+  img { display: block; max-width: 100%; height: auto; }
+  a { color: var(--blush); text-underline-offset: .2em; text-decoration-thickness: 1px; }
+  a:hover { color: #fff; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 4px; border-radius: 4px; }
+  p { margin: 0; text-wrap: pretty; }
+  h1, h2, h3 { margin: 0; color: var(--cream); text-wrap: balance; }
+  h2 {
+    font: 900 clamp(60px, 8.4vw, 138px)/.82 var(--poster);
+    text-transform: uppercase;
+    letter-spacing: -.005em;
+  }
+  h3 { font-weight: 600; font-size: 1.2em; line-height: 1.25; }
+
+  .get {
+    display: inline-block;
+    padding: .82em 1.5em .86em;
+    border-radius: 99px;
+    background: var(--blush);
+    color: var(--ink);
+    font-weight: 600;
+    font-size: clamp(20px, 1.6vw, 25px);
+    line-height: 1;
+    text-decoration: none;
+    transition: background-color .15s;
+  }
+  .get:hover { background: #ffd3df; color: var(--ink); }
+  .get:active { background: #ff9dba; }
+  .get:focus-visible { border-radius: 99px; }
+
+  /* ---------- apertura: la strada al tramonto ---------- */
+  .open {
+    position: relative;
+    height: 100vh;
+    height: 100svh;
+    min-height: 620px;
+    max-height: 1300px;
+    overflow: hidden;
+    background: #7d5aa6;
+    isolation: isolate;
+  }
+  .open img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 66% 100%;
+  }
+  .open h1 {
+    position: absolute;
+    left: 0; right: 0;
+    padding-right: 5vw;
+    top: clamp(16px, 6svh, 70px);
+    text-align: center;
+    font: 900 min(20vw, 44svh)/.86 var(--poster);
+    transform-origin: 50% 0;
+    letter-spacing: -.012em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .open::after {
+    content: "";
+    position: absolute;
+    inset: 38% 38% 0 0;
+    background: radial-gradient(100% 100% at 0 100%, rgba(30, 18, 62, .9), rgba(30, 18, 62, .72) 48%, rgba(30, 18, 62, 0));
+  }
+  .pitch {
+    z-index: 1;
+    position: absolute;
+    left: var(--side);
+    bottom: clamp(28px, 6svh, 72px);
+    right: var(--side);
+    color: #fff;
+  }
+  .pitch .say { font-size: clamp(23px, 2.3vw, 38px); font-weight: 500; line-height: 1.16; letter-spacing: -.01em; margin-bottom: .85em; max-width: 12.5em; }
+  .pitch small { display: block; max-width: 25em; margin-top: .9em; font-size: 16px; color: #fff; }
+
+  /* ---------- lingua ---------- */
+  .langs { position: absolute; right: 0; bottom: 0; font-size: 17px; }
+  .langs summary {
+    list-style: none; cursor: pointer; min-height: 44px; padding: 0 1.1em; border-radius: 99px;
+    display: flex; align-items: center; gap: .55em;
+    background: rgba(26, 15, 51, .86); color: #fff; font-weight: 500;
+  }
+  .langs summary::-webkit-details-marker { display: none; }
+  .langs summary::after { content: ""; width: .5em; height: .5em; border: solid; border-width: 2px 2px 0 0; transform: translateY(.15em) rotate(-45deg); }
+  .langs[open] summary::after { transform: translateY(-.1em) rotate(135deg); }
+  .langs summary:hover { background: var(--ink); }
+  .langs summary:focus-visible { border-radius: 99px; }
+  .langs nav { position: absolute; right: 0; bottom: calc(100% + 8px); min-width: 11em; padding: 8px; border-radius: 18px; background: var(--ink); display: grid; }
+  .langs a { padding: 10px 14px; border-radius: 11px; color: var(--lilac); text-decoration: none; }
+  .langs a:hover { background: #38265f; color: #fff; }
+  .langs a[aria-current] { color: var(--ink); background: var(--blush); font-weight: 600; }
+
+  /* ---------- copertina ---------- */
+  .box {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: clamp(32px, 6vw, 110px);
+    align-items: center;
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: clamp(72px, 10vw, 170px) var(--side);
+  }
+  .box p + p { margin-top: 1em; }
+  .box .lead { margin-top: 1.1em; color: #fff; font-size: clamp(21px, 1.9vw, 30px); line-height: 1.3; letter-spacing: -.008em; }
+
+  /* ---------- capitoli ---------- */
+  .chapter { position: relative; overflow: hidden; isolation: isolate; }
+  .chapter .in {
+    max-width: 1560px;
+    margin: 0 auto;
+    padding: clamp(64px, 8vw, 130px) var(--side) 0;
+    display: grid;
+    gap: clamp(36px, 5vw, 90px);
+  }
+  .facts { display: grid; gap: 1.5em; margin-top: 2em; max-width: 34em; }
+  .facts p { margin-top: .2em; }
+  .phone {
+    border: 7px solid var(--ink);
+    border-bottom: 0;
+    border-radius: 34px 34px 0 0;
+    overflow: hidden;
+    background: var(--ink);
+    margin: 0;
+  }
+  .phone img { width: 100%; }
+
+  .drive { background: linear-gradient(#140f2b, #3a2768 55%, #7d4f94); }
+  .drive .in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; }
+  .drive .txt { padding-bottom: clamp(56px, 7vw, 120px); }
+  .drive .duo { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(12px, 1.6vw, 26px); align-items: end; }
+  .drive .duo .phone:first-child { aspect-ratio: 540 / 1050; }
+  .drive .duo .phone:last-child { aspect-ratio: 540 / 860; }
+
+  .find { background: linear-gradient(#ff9d8d, #f9808f 45%, #d8629a); color: #2b1140; }
+  .find h2, .find h3 { color: var(--ink); }
+  .find .in { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: end; }
+  .find .txt { order: 2; padding-bottom: clamp(56px, 7vw, 120px); }
+  .find .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(10px, 1.3vw, 22px); align-items: end; }
+  .find .phone { aspect-ratio: 540 / 900; }
+  .find .phone:nth-child(2) { aspect-ratio: 540 / 1070; }
+
+  .dead { background: #0f2f47; }
+  .dead .in { grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr); align-items: end; }
+  .dead .txt { padding-bottom: clamp(56px, 7vw, 120px); }
+  .dead .phone { width: min(100%, 370px); justify-self: center; aspect-ratio: 540 / 1050; }
+
+  /* ---------- il resto ---------- */
+  .rest { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  .rest .txt { padding: clamp(72px, 9vw, 150px) clamp(28px, 5vw, 90px) clamp(72px, 9vw, 150px) max(var(--side), calc(50vw - 780px + var(--side))); }
+  .rest picture, .rest > img { width: 100%; height: 100%; object-fit: cover; object-position: 40% 50%; }
+  .shout { font: 900 clamp(40px, 4.9vw, 84px)/.94 var(--poster); text-transform: uppercase; color: var(--cream); text-wrap: balance; }
+  .rest h2 { margin-top: clamp(56px, 6vw, 96px); font-size: clamp(34px, 3vw, 50px); color: var(--route); }
+  .rest ul { margin: .9em 0 0; padding: 0; list-style: none; display: grid; gap: .7em; max-width: 38em; }
+
+  /* ---------- chiusura: la stessa strada, di notte ---------- */
+  .close { position: relative; isolation: isolate; overflow: hidden; background: #120d26; }
+  .close > img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 70% 100%; }
+  .close::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(18, 13, 38, .93) 0, rgba(18, 13, 38, .86) 38%, rgba(18, 13, 38, 0) 68%), linear-gradient(#140f2b, rgba(20, 15, 43, 0) 16%); }
+  .close .in { max-width: 1560px; margin: 0 auto; padding: clamp(90px, 11vw, 190px) var(--side) clamp(80px, 9vw, 150px); }
+  .steps { margin: 1.6em 0 2em; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 1.1em; max-width: 27em; }
+  .steps li { counter-increment: s; display: grid; grid-template-columns: 2.6em 1fr; color: #fff; }
+  .steps li::before { content: counter(s); font: 900 2.7em/.86 var(--poster); color: var(--route); grid-row: 1; }
+  .close small { display: block; margin-top: 1.1em; font-size: 16px; max-width: 32em; }
+
+  footer { background: #0c0819; padding: 34px var(--side) 44px; font-size: 16px; }
+  footer div { max-width: calc(1560px - 2 * var(--side)); margin: 0 auto; display: flex; flex-wrap: wrap; gap: 14px 40px; justify-content: space-between; }
+  footer p { max-width: 46em; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 6px 26px; }
+  footer nav a { padding: 4px 0; }
+
+  .open .tall { display: none; }
+  @media (min-width: 861px) and (min-aspect-ratio: 9/5), (max-height: 560px) and (orientation: landscape) {
+    .open h1 { font-size: 17vw; padding-right: 13vw; }
+  }
+  @media (max-width: 860px) and (max-aspect-ratio: 4/5) {
+    .open { max-height: 960px; background: var(--night); }
+    .open .wide { display: none; }
+    .open .tall { display: block; height: calc(100% - 128px); object-position: 45% 100%; }
+    .open::before { content: ""; position: absolute; z-index: 1; inset: 0 0 auto; height: 47%; background: linear-gradient(rgba(38, 22, 82, .8), rgba(38, 22, 82, .66) 58%, rgba(38, 22, 82, 0)); }
+    .open::after { inset: auto 0 0 0; height: 300px; background: linear-gradient(rgba(20, 15, 43, 0), var(--night) 56%); }
+    .open h1 { font-size: 33vw; top: 18px; padding: 0; z-index: 1; }
+    .pitch { top: calc(33vw * .86 + 24px); bottom: 26px; display: flex; flex-direction: column; align-items: flex-start; }
+    .pitch .say { font-size: clamp(21px, 5.9vw, 34px); margin-bottom: auto; }
+    .act { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .langs { position: relative; margin-left: auto; font-size: 16px; }
+    .langs summary { padding: 0 .95em; }
+    .act .get { font-size: clamp(17px, 5vw, 24px); padding-inline: 1.15em; }
+    .langs summary { box-shadow: inset 0 0 0 1px rgba(216, 207, 245, .5); }
+  }
+  @media (max-width: 860px) and (min-aspect-ratio: 13/20) and (max-aspect-ratio: 4/5) {
+    .open::before { height: 64%; }
+  }
+  @media (max-width: 860px) {
+    .box, .drive .in, .find .in, .dead .in, .rest { grid-template-columns: minmax(0, 1fr); }
+    .box figure { order: -1; margin-inline: calc(var(--side) * -.5); }
+    .drive .txt, .find .txt, .dead .txt { order: 0; padding-bottom: 0; }
+    .find .trio { order: 1; grid-template-columns: repeat(2, 1fr); }
+    .find .trio .phone:nth-child(3) { display: none; }
+    .dead .phone { width: min(74vw, 400px); }
+    .rest .txt { padding: 72px var(--side); }
+    .rest > img { height: 62vw; object-position: 50% 45%; }
+    .close > img { height: 125vw; top: auto; bottom: 0; object-position: 80% 100%; }
+    .close::before { background: linear-gradient(#140f2b calc(100% - 125vw), rgba(20, 15, 43, 0) calc(100% - 70vw)); }
+    .close .in { padding-bottom: 112vw; }
+  }
+  @media (max-height: 560px) and (orientation: landscape) {
+    .open { min-height: 340px; }
+    .open::after { inset: 42% 15% 0 0; background: radial-gradient(100% 118% at 0 100%, rgba(30, 18, 62, .92) 40%, rgba(30, 18, 62, .6) 66%, rgba(30, 18, 62, 0)); }
+    .pitch { bottom: 18px; }
+    .pitch .say { font-size: 19px; margin-bottom: .6em; max-width: 14em; }
+  }
+  figure { margin: 0; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<header class="open">
+  <picture class="wide">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <img data-depth=".30" src="{{root}}art/back-2400.webp" srcset="{{root}}art/back-1400.webp 1400w, {{root}}art/back-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="" fetchpriority="high">
+  </picture>
+  <h1 data-depth=".22">ViceNav</h1>
+  <picture class="wide">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <img data-depth=".08" src="{{root}}art/mid-2400.webp" srcset="{{root}}art/mid-1400.webp 1400w, {{root}}art/mid-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="{{hero_alt}}">
+  </picture>
+  <picture class="wide">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <img src="{{root}}art/front-2400.webp" srcset="{{root}}art/front-1400.webp 1400w, {{root}}art/front-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="">
+  </picture>
+  <picture>
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="{{root}}art/portrait.webp">
+    <img class="tall" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" alt="{{hero_alt}}">
+  </picture>
+  <div class="pitch">
+    <p class="say">{{pitch}}</p>
+    <div class="act">
+      <a class="get" href="{{root}}vicenav-debug.apk" download="vicenav-debug.apk">{{download}}</a>
+      <details class="langs">
+        <summary aria-label="{{language_label}}: {{language_name}}">{{language_name}}</summary>
+        <nav aria-label="{{language_label}}">
+{{language_links}}
+        </nav>
+      </details>
+    </div>
+    <small>{{download_note}}</small>
+  </div>
+</header>
+
+<main>
+  <section class="box">
+    <div>
+      <h2>{{follow_title}}</h2>
+      <p class="lead">{{follow_lead}}</p>
+      <p>{{follow_text}}</p>
+    </div>
+    <figure><img src="{{root}}art/cover.webp" width="1400" height="1400" loading="lazy" alt="{{cover_alt}}"></figure>
+  </section>
+
+  <section class="chapter drive">
+    <div class="in">
+      <div class="txt">
+        <h2>{{drive_title}}</h2>
+        <div class="facts">
+          <div><h3>{{lanes_title}}</h3><p>{{lanes_text}}</p></div>
+          <div><h3>{{limit_title}}</h3><p>{{limit_text}}</p></div>
+          <div><h3>{{stops_title}}</h3><p>{{stops_text}}</p></div>
+        </div>
+      </div>
+      <div class="duo">
+        <figure class="phone"><img src="{{root}}img/16_navigazione.webp" width="540" height="1085" loading="lazy" alt="{{shot_lanes_alt}}"></figure>
+        <figure class="phone"><img src="{{root}}img/04_navigazione.webp" width="720" height="1520" loading="lazy" alt="{{shot_turn_alt}}"></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter find">
+    <div class="in">
+      <div class="trio">
+        <figure class="phone"><img src="{{root}}img/12_cerca_vicino.webp" width="540" height="1085" loading="lazy" alt="{{shot_near_alt}}"></figure>
+        <figure class="phone"><img src="{{root}}img/13_elenco_ristoranti.webp" width="540" height="1085" loading="lazy" alt="{{shot_list_alt}}"></figure>
+        <figure class="phone"><img src="{{root}}img/14_scheda_luogo.webp" width="540" height="1085" loading="lazy" alt="{{shot_place_alt}}"></figure>
+      </div>
+      <div class="txt">
+        <h2>{{find_title}}</h2>
+        <div class="facts">
+          <div><h3>{{typo_title}}</h3><p>{{typo_text}}</p></div>
+          <div><h3>{{open_title}}</h3><p>{{open_text}}</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter dead">
+    <div class="in">
+      <div class="txt">
+        <h2>{{offline_title}}</h2>
+        <div class="facts">
+          <div><h3>{{area_title}}</h3><p>{{area_text}}</p></div>
+          <div><h3>{{history_title}}</h3><p>{{history_text}}</p></div>
+        </div>
+      </div>
+      <figure class="phone"><img src="{{root}}img/18_offline.webp" width="540" height="1085" loading="lazy" alt="{{shot_offline_alt}}"></figure>
+    </div>
+  </section>
+
+  <section class="rest">
+    <div class="txt">
+      <p class="shout">{{shout}}</p>
+      <h2>{{limits_title}}</h2>
+      <ul>
+        <li>{{no_traffic}}</li>
+        <li>{{no_cameras}}</li>
+        <li>{{no_transit}}</li>
+        <li>{{no_links}}</li>
+        <li>{{no_store}}</li>
+      </ul>
+    </div>
+    <img src="{{root}}art/beach.webp" width="1000" height="1250" loading="lazy" alt="{{beach_alt}}">
+  </section>
+
+  <section class="close" id="installa">
+    <img src="{{root}}art/night-2400.webp" srcset="{{root}}art/night-1400.webp 1400w, {{root}}art/night-2400.webp 2400w" sizes="max(100vw, 160vh)" loading="lazy" alt="">
+    <div class="in">
+      <h2>{{install_title}}</h2>
+      <ol class="steps">
+        <li><div>{{step1}}</div></li>
+        <li><div>{{step2}}</div></li>
+        <li><div>{{step3}}</div></li>
+      </ol>
+      <a class="get" href="{{root}}vicenav-debug.apk" download="vicenav-debug.apk">{{download}}</a>
+      <small>{{version_note}}</small>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div>
+    <p>{{credits}}</p>
+    <nav aria-label="{{links_label}}">
+      <a href="https://github.com/shadyMUI/vicenav">{{code_link}}</a>
+      <a href="https://github.com/shadyMUI/vicenav/tree/main/screenshots/app">{{shots_link}}</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  // Ricorda la lingua scelta, solo in questo browser. Un tocco fuori o Esc chiude il menu.
+  const langs = document.querySelector(".langs");
+  langs.addEventListener("click", event => {
+    const link = event.target.closest("[data-lang]");
+    if (link) try { localStorage.setItem("vicenav-lang", link.dataset.lang); } catch {}
+  });
+  addEventListener("click", event => { if (!langs.contains(event.target)) langs.open = false; });
+  addEventListener("keydown", event => {
+    if (event.key === "Escape" && langs.open) { langs.open = false; langs.querySelector("summary").focus(); }
+  });
+
+  // Scorrendo, cielo, nome e strada si muovono a velocità diverse.
+  if (!matchMedia("(prefers-reduced-motion: reduce), (max-width: 860px) and (max-aspect-ratio: 4/5)").matches) {
+    const layers = [...document.querySelectorAll("[data-depth]")];
+    const hero = document.querySelector(".open");
+    let queued = false;
+    addEventListener("scroll", () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const y = Math.min(scrollY, hero.offsetHeight);
+        for (const el of layers) el.style.transform = `translateY(${(y * el.dataset.depth).toFixed(1)}px)`;
+      });
+    }, { passive: true });
+  }
+</script>
+</body>
+</html>

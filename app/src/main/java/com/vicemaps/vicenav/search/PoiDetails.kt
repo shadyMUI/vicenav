@@ -29,7 +29,7 @@ data class PoiDetails(
     )
 }
 
-/** Short summary of the nearest Italian Wikipedia article, when one exists. */
+/** Short summary of the nearest Wikipedia article, when one exists. */
 data class PoiArticle(
     val title: String,
     val description: String? = null,

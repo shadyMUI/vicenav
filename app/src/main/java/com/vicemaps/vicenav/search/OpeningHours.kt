@@ -21,37 +21,24 @@ data class OpeningStatus(
     val changeDayOffset: Int = 0,
     val changeMinuteOfDay: Int = 0,
 ) {
-    /** Short Italian label, e.g. "Aperto · chiude alle 23:00" or "Chiuso · apre lun alle 12:00". */
+    /** Short label in the app language, e.g. "Aperto · chiude alle 23:00" or "Chiuso · apre lun alle 12:00". */
     val label: String
         get() {
-            if (L10n.isEnglish) return englishLabel
-            val time = String.format(Locale.ITALIAN, "%02d:%02d", changeMinuteOfDay / 60, changeMinuteOfDay % 60)
-            val day = when (changeDayOffset) {
-                0 -> ""
-                1 -> "domani "
-                else -> "${OpeningHours.DAY_SHORT_IT[(todayIndexHint + changeDayOffset) % 7]} "
-            }
+            val time = String.format(Locale.ROOT, "%02d:%02d", changeMinuteOfDay / 60, changeMinuteOfDay % 60)
+            val day = L10n.t(OpeningHours.DAY_SHORT[(todayIndexHint + changeDayOffset) % 7])
             return when {
-                isOpen && minutesToChange == null -> "Aperto 24 ore su 24"
-                isOpen -> "Aperto · chiude ${day}alle $time"
-                minutesToChange == null -> "Chiuso"
-                else -> "Chiuso · apre ${day}alle $time"
-            }
-        }
-
-    private val englishLabel: String
-        get() {
-            val time = String.format(Locale.UK, "%02d:%02d", changeMinuteOfDay / 60, changeMinuteOfDay % 60)
-            val day = when (changeDayOffset) {
-                0 -> ""
-                1 -> " tomorrow"
-                else -> " ${OpeningHours.DAY_SHORT_EN[(todayIndexHint + changeDayOffset) % 7]}"
-            }
-            return when {
-                isOpen && minutesToChange == null -> "Open 24 hours"
-                isOpen -> "Open · closes$day at $time"
-                minutesToChange == null -> "Closed"
-                else -> "Closed · opens$day at $time"
+                isOpen && minutesToChange == null -> L10n.t("Aperto 24 ore su 24")
+                minutesToChange == null -> L10n.t("Chiuso")
+                isOpen -> when (changeDayOffset) {
+                    0 -> L10n.f("Aperto · chiude alle {0}", time)
+                    1 -> L10n.f("Aperto · chiude domani alle {0}", time)
+                    else -> L10n.f("Aperto · chiude {1} alle {0}", time, day)
+                }
+                else -> when (changeDayOffset) {
+                    0 -> L10n.f("Chiuso · apre alle {0}", time)
+                    1 -> L10n.f("Chiuso · apre domani alle {0}", time)
+                    else -> L10n.f("Chiuso · apre {1} alle {0}", time, day)
+                }
             }
         }
 
@@ -76,8 +63,7 @@ object OpeningHours {
     private const val TIMELINE_DAYS = 8
     private val FIXED_HOLIDAYS = setOf(101, 106, 425, 501, 602, 815, 1101, 1208, 1225, 1226)
     private val DAYS = listOf("mo", "tu", "we", "th", "fr", "sa", "su")
-    internal val DAY_SHORT_IT = listOf("lun", "mar", "mer", "gio", "ven", "sab", "dom")
-    internal val DAY_SHORT_EN = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    internal val DAY_SHORT = listOf("lun", "mar", "mer", "gio", "ven", "sab", "dom")
     private val dayToken = Regex("^(mo|tu|we|th|fr|sa|su|ph|sh)\\b", RegexOption.IGNORE_CASE)
     private val timeRange = Regex("^(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})$")
 

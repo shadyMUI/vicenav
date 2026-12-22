@@ -502,7 +502,7 @@ private fun PanelButton(
 }
 
 private fun formatSize(bytes: Long): String = when {
-    bytes >= 1_000_000_000L -> String.format(L10n.locale, "%.1f GB", bytes / 1_000_000_000f)
-    bytes >= 1_000_000L -> String.format(L10n.locale, "%.1f MB", bytes / 1_000_000f)
-    else -> String.format(L10n.locale, "%.0f KB", bytes / 1_000f)
+    bytes >= 1_000_000_000L -> L10n.f("{0} GB", String.format(L10n.locale, "%.1f", bytes / 1_000_000_000f))
+    bytes >= 1_000_000L -> L10n.f("{0} MB", String.format(L10n.locale, "%.1f", bytes / 1_000_000f))
+    else -> L10n.f("{0} KB", String.format(L10n.locale, "%.0f", bytes / 1_000f))
 }

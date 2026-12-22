@@ -351,9 +351,9 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
     /** "Auto" follows the phone language, which may have changed while the app was in background. */
     private fun refreshSystemLanguage() {
         if (!initialized || _uiState.value.language != AppLanguage.SYSTEM) return
-        val wasEnglish = L10n.isEnglish
+        val previous = L10n.current
         L10n.apply(AppLanguage.SYSTEM)
-        if (L10n.isEnglish == wasEnglish) return
+        if (L10n.current == previous) return
         voiceGuidance.refreshLanguage()
         lastPublishedStatusKey = null
         publishNavigationStatus(_uiState.value)
@@ -1368,12 +1368,13 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Tapping a "search nearby" keyword row: searches that category and shows the pins. */
     fun selectCategorySuggestion(label: String) {
+        val text = L10n.t(label) // the search bar shows what was tapped, which is a keyword too
         categorySearchJob?.cancel()
         _uiState.update { state ->
             val cur = state.navigation as? NavigationUiState.Searching ?: return@update state
             state.copy(
                 navigation = cur.copy(
-                    query = label,
+                    query = text,
                     categorySuggestions = emptyList(),
                     showResultsOnMap = true,
                     openKeyboard = false,
@@ -1383,8 +1384,8 @@ class DriveViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
-        queryFlow.value = label
-        categorySearchJob = viewModelScope.launch { runSearch(label.trim()) }
+        queryFlow.value = text
+        categorySearchJob = viewModelScope.launch { runSearch(text.trim()) }
     }
 
     /** Publishes search suggestions only while [query] is still the text in the search bar. */
