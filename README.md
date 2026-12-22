@@ -89,5 +89,6 @@ Sono servizi senza garanzia di disponibilità. Le tile passano da un proxy local
 - `app/src/main/assets/themes/` - stili MapLibre giorno/notte
 - `app/src/test/` - unit test
 - `download-site/` - sito di download
+- `tools/site-art/` - illustrazioni del sito, disegnate in codice (`python tools/site-art/build.py`)
 - `tools/` - script per gli stili mappa e per la copertura Transitous
 - `screenshots/` - schermate dell'app e icone POI
