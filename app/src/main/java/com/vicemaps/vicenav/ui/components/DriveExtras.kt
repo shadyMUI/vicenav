@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,8 +22,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,8 +41,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,11 +87,11 @@ fun OpenStatusLabel(openingHours: String?, modifier: Modifier = Modifier) {
 fun HudToggleChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .height(30.dp)
+            .toggleable(value = selected, role = Role.Switch, onValueChange = { onClick() })
+            .chipTouchTarget(30.dp)
             .clip(HudStyle.ChipShape)
             .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
             .border(1.dp, if (selected) HudStyle.Pink else HudStyle.SubtleBorder, HudStyle.ChipShape)
-            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -110,7 +118,7 @@ fun SpeedCameraBadge(alert: SpeedCameraAlert, modifier: Modifier = Modifier) {
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.Pink, HudStyle.PanelShape)
-            .semantics { contentDescription = L10n.f("Autovelox tra {0}", formatDistance(alert.distanceMeters)) }
+            .clearAndSetSemantics { contentDescription = speedCameraDescription(alert) }
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -139,7 +147,7 @@ fun SpeedCameraBadge(alert: SpeedCameraAlert, modifier: Modifier = Modifier) {
 fun ParkingSuggestionChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .height(44.dp)
+            .heightIn(min = MinTouchTarget)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -189,7 +197,7 @@ fun FasterRouteCard(
             }
             Box(
                 modifier = Modifier
-                    .height(40.dp)
+                    .heightIn(min = MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -202,7 +210,7 @@ fun FasterRouteCard(
             Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .height(40.dp)
+                    .heightIn(min = MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.Pink)
                     .clickable(role = Role.Button, onClick = onAccept)
@@ -242,11 +250,11 @@ fun OfflineRouteTag(modifier: Modifier = Modifier) {
 fun WeatherChip(forecast: WeatherForecast, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .height(30.dp)
+            .heightIn(min = 30.dp)
             .clip(HudStyle.ChipShape)
             .background(HudStyle.SurfaceSecondary)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-            .semantics { contentDescription = L10n.f("Meteo all'arrivo: {0}", forecast.label) }
+            .clearAndSetSemantics { contentDescription = L10n.f("Meteo all'arrivo: {0}", forecast.label) }
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -272,8 +280,14 @@ fun ElevationSummary(profile: ElevationProfile, modifier: Modifier = Modifier) {
             .clip(HudStyle.ChipShape)
             .background(HudStyle.SurfaceSecondary)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-            .semantics {
-                contentDescription = L10n.f("Salita {0} metri, discesa {1} metri", profile.ascentMeters.roundToInt(), profile.descentMeters.roundToInt())
+            .clearAndSetSemantics {
+                contentDescription = L10n.f(
+                    "Salita {0} metri, discesa {1} metri, quota da {2} a {3} metri",
+                    profile.ascentMeters.roundToInt(),
+                    profile.descentMeters.roundToInt(),
+                    profile.minMeters.roundToInt(),
+                    profile.maxMeters.roundToInt(),
+                )
             }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -338,8 +352,12 @@ fun TripHistoryScreen(
     trips: List<TripRecord>,
     onClose: () -> Unit,
     onClear: () -> Unit,
+    onDelete: (String) -> Unit,
+    onNavigate: (TripRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var confirmClear by remember { mutableStateOf(false) }
+    var openTripId by remember { mutableStateOf<String?>(null) }
     val totals = TripHistory.totals(trips)
     val zone = ZoneId.systemDefault()
     val dayFormat = DateTimeFormatter.ofPattern("EEE d MMM", L10n.locale)
@@ -348,6 +366,7 @@ fun TripHistoryScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF0B0D12))
+            .blockTouches()
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -359,7 +378,7 @@ fun TripHistoryScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.SurfacePanel)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -374,15 +393,22 @@ fun TripHistoryScreen(
             if (trips.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .height(34.dp)
+                        .clickable(role = Role.Button) {
+                            if (confirmClear) onClear()
+                            confirmClear = !confirmClear
+                        }
+                        .chipTouchTarget(34.dp)
                         .clip(HudStyle.ChipShape)
                         .background(HudStyle.SurfaceSecondary)
                         .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-                        .clickable(role = Role.Button, onClick = onClear)
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    HudLabel(text = L10n.t("Cancella"), color = HudStyle.Muted, fontSize = 12.sp)
+                    HudLabel(
+                        text = if (confirmClear) L10n.t("Conferma: cancella tutto") else L10n.t("Cancella"),
+                        color = if (confirmClear) HudStyle.DangerRed else HudStyle.Muted,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -428,6 +454,11 @@ fun TripHistoryScreen(
                     TripRow(
                         trip = trip,
                         time = Instant.ofEpochMilli(trip.startedAtMillis).atZone(zone).format(timeFormat),
+                        endTime = Instant.ofEpochMilli(trip.endedAtMillis).atZone(zone).format(timeFormat),
+                        expanded = openTripId == trip.id,
+                        onToggle = { openTripId = if (openTripId == trip.id) null else trip.id },
+                        onDelete = { onDelete(trip.id) },
+                        onNavigate = { onNavigate(trip) },
                     )
                 }
             }
@@ -436,29 +467,27 @@ fun TripHistoryScreen(
 }
 
 @Composable
-private fun TripStat(label: String, value: String, modifier: Modifier = Modifier) {
+private fun TripRow(
+    trip: TripRecord,
+    time: String,
+    endTime: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    onNavigate: () -> Unit,
+) {
     Column(
-        modifier = modifier
-            .clip(HudStyle.PanelShape)
-            .background(HudStyle.SurfacePanel)
-            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-    ) {
-        Text(text = value, color = HudStyle.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, fontFamily = ViceSans, maxLines = 1)
-        HudLabel(text = label, color = HudStyle.Muted, fontSize = 10.sp)
-    }
-}
-
-@Composable
-private fun TripRow(trip: TripRecord, time: String) {
-    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .clickable(role = Role.Button, onClick = onToggle)
+            .semantics { stateDescription = if (expanded) L10n.t("Dettagli aperti") else L10n.t("Dettagli chiusi") },
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(modifier = Modifier.size(18.dp)) { drawTravelModeGlyph(trip.mode, if (trip.arrived) HudStyle.Pink else HudStyle.Muted) }
@@ -491,6 +520,23 @@ private fun TripRow(trip: TripRecord, time: String) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+    if (expanded) {
+        Column(
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TripStat(L10n.t("Fine"), endTime, Modifier.weight(1f))
+                TripStat(L10n.t("Media"), "${trip.averageSpeedKmh.roundToInt()} km/h", Modifier.weight(1f))
+                TripStat(L10n.t("Massima"), "${trip.maxSpeedKmh.roundToInt()} km/h", Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudActionButton(L10n.t("Elimina"), onDelete, Modifier.weight(1f), danger = true)
+                HudActionButton(L10n.t("Torna qui"), onNavigate, Modifier.weight(1f), primary = true)
+            }
+        }
+    }
     }
 }
 

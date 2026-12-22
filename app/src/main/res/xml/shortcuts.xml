@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same actions as the widget buttons (LaunchActions). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_search"
+        android:shortcutId="search"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutShortLabel="@string/shortcut_search_short">
+        <intent
+            android:action="com.vicemaps.vicenav.action.SEARCH"
+            android:targetClass="com.vicemaps.vicenav.widget.ShortcutActivity"
+            android:targetPackage="com.vicemaps.vicenav" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_home"
+        android:shortcutId="home"
+        android:shortcutLongLabel="@string/shortcut_home_long"
+        android:shortcutShortLabel="@string/shortcut_home_short">
+        <intent
+            android:action="com.vicemaps.vicenav.action.HOME"
+            android:targetClass="com.vicemaps.vicenav.widget.ShortcutActivity"
+            android:targetPackage="com.vicemaps.vicenav" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_shortcut_work"
+        android:shortcutId="work"
+        android:shortcutLongLabel="@string/shortcut_work_long"
+        android:shortcutShortLabel="@string/shortcut_work_short">
+        <intent
+            android:action="com.vicemaps.vicenav.action.WORK"
+            android:targetClass="com.vicemaps.vicenav.widget.ShortcutActivity"
+            android:targetPackage="com.vicemaps.vicenav" />
+    </shortcut>
+</shortcuts>

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.time.LocalDateTime
 
 class OpeningHoursTest {
@@ -76,5 +77,57 @@ class OpeningHoursTest {
     @Test
     fun `next opening on another weekday uses its name`() {
         assertEquals("Chiuso · apre mer alle 12:00", OpeningHours.statusAt("We-Su 12:00-15:00", at(0, 16))!!.label)
+    }
+
+    @Test
+    fun `closing day written as an additional rule`() {
+        val hours = "Mo-Su 12:00-23:00, We off"
+        assertFalse(OpeningHours.statusAt(hours, at(2, 13))!!.isOpen)
+        assertTrue(OpeningHours.statusAt(hours, at(1, 13))!!.isOpen)
+        assertEquals("Chiuso · apre domani alle 12:00", OpeningHours.statusAt(hours, at(2, 13))!!.label)
+    }
+
+    // at(4) is Friday 25 December 2026, at(5) Saturday 26 December: both holidays.
+    @Test
+    fun `public holiday rules apply on holidays only`() {
+        val shop = "Mo-Sa 09:00-20:00; PH off"
+        assertTrue(OpeningHours.statusAt(shop, at(3, 10))!!.isOpen)
+        assertFalse(OpeningHours.statusAt(shop, at(4, 10))!!.isOpen)
+        // The evening before skips Christmas, Santo Stefano and the closed Sunday.
+        assertEquals("Chiuso · apre lun alle 09:00", OpeningHours.statusAt(shop, at(3, 21))!!.label)
+        assertFalse(OpeningHours.statusAt("PH off; Mo-Sa 09:00-20:00", at(4, 10))!!.isOpen)
+        assertFalse(OpeningHours.statusAt("Mo-Sa 09:00-20:00; PH,Su off", at(4, 10))!!.isOpen)
+        assertTrue(OpeningHours.statusAt("Mo-Su,PH 10:00-20:00", at(4, 11))!!.isOpen)
+
+        val shortDay = "Mo-Su 09:00-20:00, PH 10:00-13:00"
+        assertEquals("Aperto · chiude alle 13:00", OpeningHours.statusAt(shortDay, at(4, 11))!!.label)
+        // School holidays are not public holidays, and hours without a PH rule stay unchanged.
+        assertTrue(OpeningHours.statusAt("Mo-Sa 09:00-20:00; SH off", at(4, 10))!!.isOpen)
+        assertTrue(OpeningHours.statusAt("Mo-Sa 09:00-20:00", at(4, 10))!!.isOpen)
+    }
+
+    @Test
+    fun `late hours of the day before continue into a holiday`() {
+        val bar = "Mo-Su 18:00-02:00; PH off"
+        assertEquals("Aperto · chiude alle 02:00", OpeningHours.statusAt(bar, at(4, 1))!!.label)
+        assertFalse(OpeningHours.statusAt(bar, at(4, 19))!!.isOpen)
+    }
+
+    @Test
+    fun `holiday hours that are not understood give no answer on the holiday`() {
+        val hours = "Mo-Sa 09:00-20:00; PH \"on request\""
+        assertNull(OpeningHours.statusAt(hours, at(4, 10)))
+        assertNull(OpeningHours.statusAt(hours, at(3, 21))) // the next opening is unknown
+        assertEquals("Aperto · chiude alle 20:00", OpeningHours.statusAt(hours, at(3, 10))!!.label)
+    }
+
+    @Test
+    fun `italian holidays include easter`() {
+        assertTrue(OpeningHours.isItalianHoliday(LocalDate.of(2026, 4, 5)))
+        assertTrue(OpeningHours.isItalianHoliday(LocalDate.of(2026, 4, 6)))
+        assertTrue(OpeningHours.isItalianHoliday(LocalDate.of(2027, 3, 29)))
+        assertTrue(OpeningHours.isItalianHoliday(LocalDate.of(2026, 8, 15)))
+        assertFalse(OpeningHours.isItalianHoliday(LocalDate.of(2026, 12, 24)))
+        assertFalse(OpeningHours.isItalianHoliday(LocalDate.of(2025, 10, 4)))
     }
 }

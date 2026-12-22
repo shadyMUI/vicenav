@@ -94,7 +94,7 @@ class ValhallaParserTest {
                     {"type": 4, "length": 0.0, "time": 0.0, "begin_shape_index": 2, "end_shape_index": 2}
                   ]},
                   {"shape": "$shape", "summary": {"length": 0.5, "time": 60.0}, "maneuvers": [
-                    {"type": 1, "length": 0.5, "time": 60.0, "street_names": ["B"], "begin_shape_index": 0, "end_shape_index": 2},
+                    {"type": 2, "length": 0.5, "time": 60.0, "street_names": ["B"], "begin_shape_index": 0, "end_shape_index": 2},
                     {"type": 4, "length": 0.0, "time": 0.0, "begin_shape_index": 2, "end_shape_index": 2}
                   ]}
                 ]
@@ -104,6 +104,7 @@ class ValhallaParserTest {
         val route = ValhallaParser.parseAll(body).first()
         assertEquals(4, route.steps.size)
         assertEquals("waypoint", route.steps[1].maneuverType)
+        assertEquals("depart" to null, route.steps[2].maneuverType to route.steps[2].maneuverModifier)
         assertEquals("arrive", route.steps[3].maneuverType)
         assertEquals(1000.0, route.totalDistanceMeters, 1e-6)
     }

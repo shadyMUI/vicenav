@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,11 +76,12 @@ import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.ui.drive.NavigationUiState
 import com.vicemaps.vicenav.ui.theme.ViceSans
+import kotlin.math.abs
 
 // region Explore: Search bar + Quick POI Chips + Settings Dropdown
 
 /**
- * Compact Explore search bar (50 dp, SurfacePanel, 6 dp radius):
+ * Compact Explore search bar (at least 50 dp, SurfacePanel, 6 dp radius):
  * lens icon on left, placeholder in center (tap enters Searching), vertical divider + settings
  * button on right.
  */
@@ -88,7 +95,7 @@ fun ExploreSearchBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .heightIn(min = 50.dp)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape),
@@ -97,7 +104,7 @@ fun ExploreSearchBar(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .height(50.dp)
+                .heightIn(min = 50.dp)
                 .clickable(role = Role.Button, onClick = onOpenSearch)
                 .padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -143,11 +150,11 @@ fun QuickCategoryRow(
         items(QuickSearchCategory.entries) { category ->
             Row(
                 modifier = Modifier
-                    .height(34.dp)
+                    .clickable(role = Role.Button) { onSelectCategory(category) }
+                    .chipTouchTarget(34.dp)
                     .clip(HudStyle.ChipShape)
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-                    .clickable(role = Role.Button) { onSelectCategory(category) }
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -191,6 +198,8 @@ fun QuickSettingsPanel(
     onOpenTripHistory: () -> Unit = {},
     language: AppLanguage = AppLanguage.SYSTEM,
     onSelectLanguage: (AppLanguage) -> Unit = {},
+    voiceVolume: Float = 1f,
+    onSelectVoiceVolume: (Float) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -199,35 +208,42 @@ fun QuickSettingsPanel(
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .blockTouches()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         HudLabel(text = L10n.t("Lingua"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
-        Spacer(modifier = Modifier.height(6.dp))
         HudTabs(
             labels = listOf(L10n.t("Auto"), "Italiano", "English"),
             selectedIndex = language.ordinal,
             onSelect = { index -> onSelectLanguage(AppLanguage.entries[index]) },
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Sorgente posizione"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Sorgente posizione"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         ModeSwitch(isMockMode = isMockMode, onSelectGps = onSelectGps, onSelectMock = onSelectMock)
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Tema mappa"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Tema mappa"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         ThemeModeSwitch(mode = themeMode, onSelect = onSelectThemeMode)
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Guida vocale"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Guida vocale"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         VoiceModeSwitch(mode = voiceMode, onSelect = onSelectVoiceMode)
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Icone POI"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+        if (voiceMode != VoiceGuidanceMode.MUTED) {
+            Spacer(modifier = Modifier.height(6.dp))
+            HudLabel(text = L10n.t("Volume voce"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
+            HudTabs(
+                labels = VOICE_VOLUMES.map { "${(it * 100).toInt()}%" },
+                selectedIndex = VOICE_VOLUMES.indices.minBy { abs(VOICE_VOLUMES[it] - voiceVolume) },
+                onSelect = { index -> onSelectVoiceVolume(VOICE_VOLUMES[index]) },
+                descriptions = VOICE_VOLUMES.map { L10n.f("Volume voce {0} per cento", (it * 100).toInt()) },
+            )
+        }
+
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Icone POI"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
             labels = listOf("On", L10n.t("Off")),
             selectedIndex = if (poiIconsEnabled) 0 else 1,
@@ -235,9 +251,8 @@ fun QuickSettingsPanel(
             descriptions = listOf(L10n.t("Mostra icone POI"), L10n.t("Nascondi icone POI")),
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Animazione camera"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Animazione camera"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
             labels = listOf("On", L10n.t("Off")),
             selectedIndex = if (cameraSwitchAnimation) 0 else 1,
@@ -245,9 +260,8 @@ fun QuickSettingsPanel(
             descriptions = listOf(L10n.t("Animazione camera attiva"), L10n.t("Animazione camera disattivata")),
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
-        HudLabel(text = L10n.t("Edifici 3D"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
+        HudLabel(text = L10n.t("Edifici 3D"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         HudTabs(
             labels = listOf("On", L10n.t("Off")),
             selectedIndex = if (buildings3d) 0 else 1,
@@ -255,7 +269,7 @@ fun QuickSettingsPanel(
             descriptions = listOf(L10n.t("Edifici alla loro altezza reale"), L10n.t("Edifici bassi")),
         )
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         HudLabel(text = L10n.t("Mappe offline"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
         Spacer(modifier = Modifier.height(6.dp))
         Box(
@@ -265,7 +279,9 @@ fun QuickSettingsPanel(
                 .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
                 .clickable(role = Role.Button, onClick = onOpenOfflineMaps)
                 .semantics { contentDescription = L10n.t("Apri mappe offline") }
+                .heightIn(min = MinTouchTarget)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
             HudLabel(text = L10n.t("Scarica aree"), color = HudStyle.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
@@ -280,7 +296,9 @@ fun QuickSettingsPanel(
                 .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
                 .clickable(role = Role.Button, onClick = onOpenTripHistory)
                 .semantics { contentDescription = L10n.t("Apri cronologia viaggi") }
+                .heightIn(min = MinTouchTarget)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
             HudLabel(text = L10n.t("Cronologia viaggi"), color = HudStyle.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
@@ -288,6 +306,8 @@ fun QuickSettingsPanel(
 }
 
 // endregion
+
+private val VOICE_VOLUMES = listOf(0.4f, 0.7f, 1f)
 
 // region Searching: Active Input Bar + Photon Results / Recents Dropdown
 
@@ -308,12 +328,13 @@ fun ActiveSearchBar(
             .fillMaxWidth()
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
-            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape),
+            .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .blockTouches(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(50.dp),
+                .heightIn(min = 50.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BarGlyphButton(description = L10n.t("Torna alla mappa"), onClick = onBack) { color ->
@@ -398,6 +419,7 @@ fun MapLayersButton(
     ) { color -> drawLayersGlyph(color) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MapLayersPanel(
     selected: MapLayerMode,
@@ -409,16 +431,19 @@ fun MapLayersPanel(
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .blockTouches()
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 6.dp),
     ) {
         HudLabel(text = L10n.t("Livelli mappa"), color = HudStyle.Muted, fontSize = 12.sp, letterSpacing = 0.8.sp)
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(modifier = Modifier.height(2.dp))
+        FlowRow(modifier = Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MapLayerMode.entries.forEach { mode ->
                 val isSelected = mode == selected
                 Box(
                     modifier = Modifier
-                        .height(36.dp)
+                        .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(mode) })
+                        .semantics { contentDescription = L10n.f("Livello mappa {0}", L10n.t(mode.label)) }
+                        .chipTouchTarget(36.dp)
                         .clip(HudStyle.ChipShape)
                         .background(if (isSelected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
                         .border(
@@ -426,8 +451,6 @@ fun MapLayersPanel(
                             if (isSelected) HudStyle.Pink else HudStyle.SubtleBorder,
                             HudStyle.ChipShape,
                         )
-                        .clickable(role = Role.Button) { onSelect(mode) }
-                        .semantics { contentDescription = L10n.f("Livello mappa {0}", L10n.t(mode.label)) }
                         .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -457,11 +480,16 @@ fun SearchResultsDropdown(
     savedPlaces: List<SavedPlace> = emptyList(),
     onSelectSavedPlace: (SavedPlace) -> Unit = {},
     onPickHomeOrWork: (SavedPlaceKind) -> Unit = {},
-    onRemoveSavedPlace: (String) -> Unit = {},
+    onRemoveSavedPlace: (SavedPlace) -> Unit = {},
     onSelectAlongRouteCategory: (QuickSearchCategory) -> Unit = {},
     onShowOnMap: (() -> Unit)? = null,
     onSelectCategorySuggestion: (String) -> Unit = {},
     onToggleOpenNow: () -> Unit = {},
+    recentSearches: List<String> = emptyList(),
+    onSelectRecentSearch: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
+    onRenameSavedPlace: (SavedPlace) -> Unit = {},
+    onRetry: () -> Unit = {},
 ) {
     val showRecents = searching.query.isBlank() && searching.activeCategory == null
     Column(
@@ -470,6 +498,7 @@ fun SearchResultsDropdown(
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .blockTouches()
             .heightIn(max = 380.dp)
             .verticalScroll(rememberScrollState()),
     ) {
@@ -536,15 +565,23 @@ fun SearchResultsDropdown(
                         SavedFavoriteRow(
                             place = place,
                             onClick = { onSelectSavedPlace(place) },
-                            onRemove = { onRemoveSavedPlace(place.id) },
+                            onRename = { onRenameSavedPlace(place) },
+                            onRemove = { onRemoveSavedPlace(place) },
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     RowDivider()
                 }
-                if (recents.isEmpty()) {
+                val hasHistory = recents.isNotEmpty() || recentSearches.isNotEmpty()
+                if (hasHistory && !searching.addStopMode) {
+                    HistoryHeader(onClear = onClearHistory)
+                    recentSearches.forEach { text ->
+                        RecentSearchRow(text = text, onClick = { onSelectRecentSearch(text) })
+                    }
+                }
+                if (!hasHistory) {
                     StatusRow(L10n.t("Digita almeno 3 caratteri o tieni premuto sulla mappa"))
-                } else {
+                } else if (recents.isNotEmpty()) {
                     Text(
                         text = L10n.t("DESTINAZIONI RECENTI"),
                         color = HudStyle.Muted,
@@ -564,7 +601,15 @@ fun SearchResultsDropdown(
                     }
                 }
             }
-            searching.errorMessage != null -> StatusRow(searching.errorMessage)
+            searching.errorMessage != null -> {
+                StatusRow(searching.errorMessage)
+                HudActionButton(
+                    label = L10n.t("Riprova"),
+                    onClick = onRetry,
+                    primary = true,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                )
+            }
             searching.suggestions.isNotEmpty() -> {
                 val visible = searching.visibleSuggestions()
                 if (searching.suggestions.size > 1) {
@@ -616,6 +661,7 @@ private fun CategorySuggestionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = MinTouchTarget)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -653,6 +699,7 @@ private fun SuggestionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = MinTouchTarget)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -732,13 +779,14 @@ private fun SavedShortcutChip(
 private fun SavedFavoriteRow(
     place: SavedPlace,
     onClick: () -> Unit,
+    onRename: () -> Unit,
     onRemove: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+            .padding(start = 14.dp, top = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(modifier = Modifier.size(16.dp)) { drawPinGlyph(HudStyle.Pink) }
@@ -766,13 +814,72 @@ private fun SavedFavoriteRow(
         }
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(MinTouchTarget)
+                .clickable(role = Role.Button, onClick = onRename)
+                .semantics { contentDescription = L10n.f("Rinomina {0}", place.title) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(15.dp)) { drawPencilGlyph(HudStyle.Muted) }
+        }
+        Box(
+            modifier = Modifier
+                .size(MinTouchTarget)
                 .clickable(role = Role.Button, onClick = onRemove)
                 .semantics { contentDescription = L10n.t("Rimuovi luogo salvato") },
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
         }
+    }
+}
+
+/** "Ricerche e destinazioni recenti" title with the button that forgets them. */
+@Composable
+private fun HistoryHeader(onClear: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HudLabel(
+            text = L10n.t("Cronologia ricerche"),
+            color = HudStyle.Muted,
+            fontSize = 12.sp,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .heightIn(min = MinTouchTarget)
+                .clickable(role = Role.Button, onClick = onClear)
+                .semantics { contentDescription = L10n.t("Svuota ricerche e destinazioni recenti") }
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            HudLabel(text = L10n.t("Svuota"), color = HudStyle.Pink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun RecentSearchRow(text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = MinTouchTarget)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(modifier = Modifier.size(16.dp)) { drawSearchGlyph(HudStyle.Muted) }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = text,
+            color = HudStyle.Text,
+            fontSize = 15.sp,
+            fontFamily = ViceSans,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -786,7 +893,7 @@ private fun RecentRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Canvas(modifier = Modifier.size(16.dp)) { drawClockGlyph(HudStyle.Muted) }
@@ -814,7 +921,7 @@ private fun RecentRow(
         }
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(MinTouchTarget)
                 .clickable(role = Role.Button, onClick = onRemove)
                 .semantics { contentDescription = L10n.t("Rimuovi dai recenti") },
             contentAlignment = Alignment.Center,
@@ -824,6 +931,7 @@ private fun RecentRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SortFilterRow(
     sortByDistance: Boolean,
@@ -832,47 +940,30 @@ private fun SortFilterRow(
     openNowOnly: Boolean = false,
     onToggleOpenNow: () -> Unit = {},
 ) {
-    Row(
+    // Wraps on more lines with large fonts, so "Mappa" is never pushed out.
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HudLabel(text = L10n.t("Filtra"), color = HudStyle.Muted, fontSize = 11.sp, letterSpacing = 0.8.sp)
-        Row(
-            modifier = Modifier
-                .height(30.dp)
-                .clip(HudStyle.ChipShape)
-                .background(if (sortByDistance) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
-                .border(
-                    1.dp,
-                    if (sortByDistance) HudStyle.Pink else HudStyle.SubtleBorder,
-                    HudStyle.ChipShape,
-                )
-                .clickable(role = Role.Button, onClick = onToggle)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = L10n.t("Più vicini"),
-                color = if (sortByDistance) HudStyle.SelectedText else HudStyle.Text,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = ViceSans,
-                maxLines = 1,
-            )
-        }
+        HudLabel(
+            text = L10n.t("Filtra"),
+            color = HudStyle.Muted,
+            fontSize = 11.sp,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        )
+        HudToggleChip(label = L10n.t("Più vicini"), selected = sortByDistance, onClick = onToggle)
         HudToggleChip(label = L10n.t("Aperto ora"), selected = openNowOnly, onClick = onToggleOpenNow)
         if (onShowOnMap != null) {
-            Spacer(modifier = Modifier.weight(1f))
             Row(
                 modifier = Modifier
-                    .height(30.dp)
+                    .clickable(role = Role.Button, onClick = onShowOnMap)
+                    .chipTouchTarget(30.dp)
                     .clip(HudStyle.ChipShape)
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.Pink, HudStyle.ChipShape)
-                    .clickable(role = Role.Button, onClick = onShowOnMap)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -922,7 +1013,7 @@ fun MapBackButton(
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(MinTouchTarget)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -942,7 +1033,7 @@ private fun TravelModeSelector(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         TravelMode.entries.forEach { mode ->
@@ -950,7 +1041,9 @@ private fun TravelModeSelector(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .selectable(selected = isSelected, role = Role.RadioButton, onClick = { onSelect(mode) })
+                    .semantics { contentDescription = L10n.f("Percorso in {0}", if (L10n.isEnglish && mode == TravelMode.CAR) "Car" else L10n.t(mode.label)) }
+                    .chipTouchTarget(36.dp)
                     .clip(HudStyle.ChipShape)
                     .background(if (isSelected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
                     .border(
@@ -958,8 +1051,6 @@ private fun TravelModeSelector(
                         if (isSelected) HudStyle.Pink else HudStyle.SubtleBorder,
                         HudStyle.ChipShape,
                     )
-                    .clickable(role = Role.Button) { onSelect(mode) }
-                    .semantics { contentDescription = L10n.f("Percorso in {0}", if (L10n.isEnglish && mode == TravelMode.CAR) "Car" else L10n.t(mode.label)) }
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
@@ -975,6 +1066,7 @@ private fun TravelModeSelector(
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = ViceSans,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -997,12 +1089,11 @@ private fun FilterChipButton(
     }
     Box(
         modifier = modifier
-            .height(34.dp)
+            .toggleable(value = selected, enabled = enabled, role = Role.Switch, onValueChange = { onClick() })
+            .chipTouchTarget(34.dp)
             .clip(HudStyle.ChipShape)
             .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
             .border(1.dp, if (selected) HudStyle.Pink else HudStyle.SubtleBorder, HudStyle.ChipShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label }
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1012,7 +1103,10 @@ private fun FilterChipButton(
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             fontFamily = ViceSans,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            lineHeight = 16.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1025,6 +1119,7 @@ private fun FilterChipButton(
  * - Large ETA duration + total distance & arrival clock (or loading/error state)
  * - Side-by-side "ANNULLA" (0.35) + primary pink "AVVIA" (0.65) buttons
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoutePreviewCard(
     preview: NavigationUiState.RoutePreview,
@@ -1049,79 +1144,62 @@ fun RoutePreviewCard(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
+            // Only the details scroll, so the buttons stay visible on short screens.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = preview.destination.title,
+                    color = HudStyle.Text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = ViceSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (preview.destination.subtitle.isNotBlank()) {
                     Text(
-                        text = preview.destination.title,
-                        color = HudStyle.Text,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = preview.destination.subtitle,
+                        color = HudStyle.Muted,
+                        fontSize = 12.sp,
                         fontFamily = ViceSans,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (preview.destination.subtitle.isNotBlank()) {
-                        Text(
-                            text = preview.destination.subtitle,
-                            color = HudStyle.Muted,
-                            fontSize = 12.sp,
-                            fontFamily = ViceSans,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
-                val canToggleOverview = preview.route != null && !preview.isLoading
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(HudStyle.ChipShape)
-                        .background(if (isOverviewMode) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
-                        .border(
-                            1.dp,
-                            when {
-                                isOverviewMode -> HudStyle.Pink
-                                else -> HudStyle.SubtleBorder
-                            },
-                            HudStyle.ChipShape,
-                        )
-                        .clickable(enabled = canToggleOverview, role = Role.Button, onClick = onToggleOverview)
-                        .semantics {
-                            contentDescription = if (isOverviewMode) L10n.t("Mostra la destinazione") else L10n.t("Mostra tutto il percorso")
-                        }
-                        .padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = L10n.t("PANORAMICA"),
-                        color = when {
-                            !canToggleOverview -> HudStyle.Muted
-                            isOverviewMode -> HudStyle.SelectedText
-                            else -> HudStyle.Text
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = ViceSans,
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1,
-                    )
-                }
-                if (preview.mode != TravelMode.TRANSIT) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                // On their own line: next to the title they left it no room with large fonts.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val canToggleOverview = preview.route != null && !preview.isLoading
                     Box(
                         modifier = Modifier
-                            .height(32.dp)
+                            .clickable(enabled = canToggleOverview, role = Role.Button, onClick = onToggleOverview)
+                            .semantics {
+                                contentDescription = if (isOverviewMode) L10n.t("Mostra la destinazione") else L10n.t("Mostra tutto il percorso")
+                            }
+                            .chipTouchTarget(32.dp)
                             .clip(HudStyle.ChipShape)
-                            .background(HudStyle.SurfaceSecondary)
-                            .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
-                            .clickable(enabled = !preview.isLoading, role = Role.Button, onClick = onAddStop)
+                            .background(if (isOverviewMode) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                            .border(
+                                1.dp,
+                                when {
+                                    isOverviewMode -> HudStyle.Pink
+                                    else -> HudStyle.SubtleBorder
+                                },
+                                HudStyle.ChipShape,
+                            )
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = L10n.t("+ TAPPA"),
-                            color = if (preview.isLoading) HudStyle.Muted else HudStyle.Text,
+                            text = L10n.t("PANORAMICA"),
+                            color = when {
+                                !canToggleOverview -> HudStyle.Muted
+                                isOverviewMode -> HudStyle.SelectedText
+                                else -> HudStyle.Text
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = ViceSans,
@@ -1129,196 +1207,220 @@ fun RoutePreviewCard(
                             maxLines = 1,
                         )
                     }
-                }
-            }
-            if (preview.stops.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                preview.stops.forEachIndexed { index, stop ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${index + 1}",
-                            color = HudStyle.Pink,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = ViceSans,
-                            modifier = Modifier.width(18.dp),
-                        )
-                        Text(
-                            text = stop.title,
-                            color = HudStyle.Text,
-                            fontSize = 13.sp,
-                            fontFamily = ViceSans,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                    if (preview.mode != TravelMode.TRANSIT) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .clickable(enabled = !preview.isLoading, role = Role.Button, onClick = onAddStop)
+                                .chipTouchTarget(32.dp)
                                 .clip(HudStyle.ChipShape)
-                                .clickable(enabled = !preview.isLoading, role = Role.Button) {
-                                    onRemoveStop(index)
-                                }
-                                .semantics { contentDescription = L10n.f("Rimuovi tappa {0}", stop.title) },
+                                .background(HudStyle.SurfaceSecondary)
+                                .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
+                                .padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
+                            Text(
+                                text = L10n.t("+ TAPPA"),
+                                color = if (preview.isLoading) HudStyle.Muted else HudStyle.Text,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = ViceSans,
+                                letterSpacing = 0.6.sp,
+                                maxLines = 1,
+                            )
                         }
                     }
                 }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            TravelModeSelector(
-                selected = preview.mode,
-                onSelect = onSelectTravelMode,
-            )
-            if (preview.mode == TravelMode.CAR) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilterChipButton(
-                        label = L10n.t("Evita pedaggi"),
-                        selected = avoidTolls,
-                        enabled = !preview.isLoading,
-                        onClick = onToggleAvoidTolls,
-                        modifier = Modifier.weight(1f),
-                    )
-                    FilterChipButton(
-                        label = L10n.t("Evita autostrade"),
-                        selected = avoidMotorways,
-                        enabled = !preview.isLoading,
-                        onClick = onToggleAvoidMotorways,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            when {
-                preview.isLoading -> {
-                    Text(
-                        text = if (preview.mode == TravelMode.TRANSIT) L10n.t("Cerco mezzi pubblici...") else L10n.t("Calcolo percorso..."),
-                        color = HudStyle.Muted,
-                        fontSize = 14.sp,
-                        fontFamily = ViceSans,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = HudStyle.Pink,
-                        trackColor = HudStyle.SubtleBorder,
-                    )
-                }
-                preview.errorMessage != null -> {
-                    Text(
-                        text = preview.errorMessage,
-                        color = HudStyle.DangerRed,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = ViceSans,
-                    )
-                }
-                preview.route != null -> {
-                    val summary = preview.route.summary
-                    if (summary.isNotBlank()) {
-                        Text(
-                            text = summary,
-                            color = HudStyle.Pink,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = ViceSans,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                    }
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = formatTravelTime(preview.route.totalDurationSeconds),
-                            color = HudStyle.Text,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = ViceSans,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        val arrivalClock = preview.route.arrivalEpochMillis?.let(::formatEpochClock)
-                            ?: formatArrivalClock(preview.route.totalDurationSeconds)
-                        Text(
-                            text = L10n.f("{0}  •  Arrivo {1}", formatDistance(preview.route.totalDistanceMeters), arrivalClock),
-                            color = HudStyle.Muted,
-                            fontSize = 14.sp,
-                            fontFamily = ViceSans,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                    }
-                    val showOffline = preview.route.isOffline
-                    if (showOffline || preview.weather != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
+                if (preview.stops.isNotEmpty()) {
+                    preview.stops.forEachIndexed { index, stop ->
                         Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (showOffline) OfflineRouteTag()
-                            preview.weather?.let { WeatherChip(forecast = it) }
-                        }
-                    }
-                    preview.elevation?.let { profile ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        ElevationSummary(profile = profile)
-                    }
-                }
-            }
-            if (!preview.isLoading && preview.routeOptions.size > 1) {
-                Spacer(modifier = Modifier.height(10.dp))
-                val fastestDuration = preview.routeOptions.minOf { it.totalDurationSeconds }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    preview.routeOptions.forEachIndexed { index, option ->
-                        val selected = index == preview.selectedRouteIndex
-                        val title = option.summary.ifBlank { L10n.f("Via {0}", index + 1) }
-                        val delta = formatDeltaMinutes(option.totalDurationSeconds - fastestDuration)
-                        val timeLabel = if (option.totalDurationSeconds > fastestDuration + 30.0 && delta.isNotEmpty()) {
-                            delta
-                        } else {
-                            formatTravelTime(option.totalDurationSeconds)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(HudStyle.ChipShape)
-                                .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
-                                .border(
-                                    1.dp,
-                                    if (selected) HudStyle.Pink else HudStyle.SubtleBorder,
-                                    HudStyle.ChipShape,
-                                )
-                                .clickable(role = Role.Button) { onSelectRouteOption(index) }
-                                .padding(horizontal = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "$title · $timeLabel",
-                                color = if (selected) HudStyle.SelectedText else HudStyle.Text,
+                                text = "${index + 1}",
+                                color = HudStyle.Pink,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = ViceSans,
+                                modifier = Modifier.width(18.dp),
+                            )
+                            Text(
+                                text = stop.title,
+                                color = HudStyle.Text,
+                                fontSize = 13.sp,
                                 fontFamily = ViceSans,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
+                            Box(
+                                modifier = Modifier
+                                    .size(MinTouchTarget)
+                                    .clip(HudStyle.ChipShape)
+                                    .clickable(enabled = !preview.isLoading, role = Role.Button) {
+                                        onRemoveStop(index)
+                                    }
+                                    .semantics { contentDescription = L10n.f("Rimuovi tappa {0}", stop.title) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Canvas(modifier = Modifier.size(12.dp)) { drawCloseGlyph(HudStyle.Muted) }
+                            }
+                        }
+                    }
+                }
+                TravelModeSelector(
+                    selected = preview.mode,
+                    onSelect = onSelectTravelMode,
+                )
+                if (preview.mode == TravelMode.CAR) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChipButton(
+                            label = L10n.t("Evita pedaggi"),
+                            selected = avoidTolls,
+                            enabled = !preview.isLoading,
+                            onClick = onToggleAvoidTolls,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilterChipButton(
+                            label = L10n.t("Evita autostrade"),
+                            selected = avoidMotorways,
+                            enabled = !preview.isLoading,
+                            onClick = onToggleAvoidMotorways,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                when {
+                    preview.isLoading -> {
+                        Text(
+                            text = if (preview.mode == TravelMode.TRANSIT) L10n.t("Cerco mezzi pubblici...") else L10n.t("Calcolo percorso..."),
+                            color = HudStyle.Muted,
+                            fontSize = 14.sp,
+                            fontFamily = ViceSans,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = HudStyle.Pink,
+                            trackColor = HudStyle.SubtleBorder,
+                        )
+                    }
+                    preview.errorMessage != null -> {
+                        Text(
+                            text = preview.errorMessage,
+                            color = HudStyle.DangerRed,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = ViceSans,
+                        )
+                    }
+                    preview.route != null -> {
+                        val summary = preview.route.summary
+                        if (summary.isNotBlank()) {
+                            Text(
+                                text = summary,
+                                color = HudStyle.Pink,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = ViceSans,
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = formatTravelTime(preview.route.totalDurationSeconds),
+                                color = HudStyle.Text,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = ViceSans,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            val arrivalClock = preview.route.arrivalEpochMillis?.let(::formatEpochClock)
+                                ?: formatArrivalClock(preview.route.totalDurationSeconds)
+                            Text(
+                                text = L10n.f("{0}  •  Arrivo {1}", formatDistance(preview.route.totalDistanceMeters), arrivalClock),
+                                color = HudStyle.Muted,
+                                fontSize = 14.sp,
+                                fontFamily = ViceSans,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.alignByBaseline(),
+                            )
+                        }
+                        val showOffline = preview.route.isOffline
+                        if (showOffline || preview.weather != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (showOffline) OfflineRouteTag()
+                                preview.weather?.let { WeatherChip(forecast = it) }
+                            }
+                        }
+                        preview.elevation?.let { profile ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            ElevationSummary(profile = profile)
+                        }
+                    }
+                }
+                if (!preview.isLoading && preview.routeOptions.size > 1) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    val fastestDuration = preview.routeOptions.minOf { it.totalDurationSeconds }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        preview.routeOptions.forEachIndexed { index, option ->
+                            val selected = index == preview.selectedRouteIndex
+                            val title = option.summary.ifBlank { L10n.f("Via {0}", index + 1) }
+                            val delta = formatDeltaMinutes(option.totalDurationSeconds - fastestDuration)
+                            val timeLabel = if (option.totalDurationSeconds > fastestDuration + 30.0 && delta.isNotEmpty()) {
+                                delta
+                            } else {
+                                formatTravelTime(option.totalDurationSeconds)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { onSelectRouteOption(index) },
+                                    )
+                                    .chipTouchTarget(34.dp)
+                                    .clip(HudStyle.ChipShape)
+                                    .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
+                                    .border(
+                                        1.dp,
+                                        if (selected) HudStyle.Pink else HudStyle.SubtleBorder,
+                                        HudStyle.ChipShape,
+                                    )
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "$title · $timeLabel",
+                                    color = if (selected) HudStyle.SelectedText else HudStyle.Text,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = ViceSans,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -1331,7 +1433,7 @@ fun RoutePreviewCard(
                 Box(
                     modifier = Modifier
                         .weight(0.35f)
-                        .height(48.dp)
+                        .heightIn(min = MinTouchTarget)
                         .clip(HudStyle.PanelShape)
                         .background(HudStyle.SurfaceSecondary)
                         .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -1350,7 +1452,7 @@ fun RoutePreviewCard(
                     Box(
                         modifier = Modifier
                             .weight(0.65f)
-                            .height(48.dp)
+                            .heightIn(min = MinTouchTarget)
                             .clip(HudStyle.PanelShape)
                             .background(HudStyle.Pink)
                             .clickable(role = Role.Button, onClick = onRetry),
@@ -1369,7 +1471,7 @@ fun RoutePreviewCard(
                     Row(
                         modifier = Modifier
                             .weight(0.65f)
-                            .height(48.dp)
+                            .heightIn(min = MinTouchTarget)
                             .clip(HudStyle.PanelShape)
                             .background(if (canStart) HudStyle.Pink else HudStyle.SurfaceSecondary)
                             .clickable(enabled = canStart, role = Role.Button, onClick = onStart),
@@ -1399,7 +1501,7 @@ fun RoutePreviewCard(
 // region Navigating: Right Action Column + Bottom ETA Bar + Arrived Card
 
 /**
- * Right-side quick controls during active guidance (44 dp square dark buttons, 10 dp spacing):
+ * Right-side quick controls during active guidance (48 dp square dark buttons, 10 dp spacing):
  * 1. Audio TTS mode (VOCE / BREVE / MUTO)
  * 2. Route Overview toggle
  * (Recenter lives bottom-right, always visible, like in Explore.)
@@ -1442,10 +1544,13 @@ fun NavigationRightActions(
     }
 }
 
+/** Height of [NavigationEtaBar] at the normal font size. */
+val NavigationEtaBarMinHeight = 68.dp
+
 /**
- * Compact bottom ETA bar during active Turn-by-Turn navigation (68 dp height, 2 dp pink top line):
+ * Compact bottom ETA bar during active Turn-by-Turn navigation (68 dp or taller with large fonts, 2 dp pink top line):
  * - Left: remaining duration (22 sp ExtraBold) + remaining distance & arrival clock (13 sp)
- * - Right: 44 dp square red exit button ("X")
+ * - Right: 48 dp square red exit button ("X")
  */
 @Composable
 fun NavigationEtaBar(
@@ -1461,7 +1566,7 @@ fun NavigationEtaBar(
     HudPanel(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp),
+            .heightIn(min = NavigationEtaBarMinHeight),
         topAccent = true,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
     ) {
@@ -1491,7 +1596,7 @@ fun NavigationEtaBar(
             Spacer(modifier = Modifier.width(12.dp))
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
@@ -1504,7 +1609,7 @@ fun NavigationEtaBar(
             Spacer(modifier = Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.DangerFill)
                     .border(1.dp, HudStyle.DangerRed.copy(alpha = 0.6f), HudStyle.PanelShape)
@@ -1532,6 +1637,7 @@ fun ArrivedCard(
         topAccent = true,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
+        Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1581,7 +1687,7 @@ fun ArrivedCard(
             Spacer(modifier = Modifier.width(14.dp))
             Box(
                 modifier = Modifier
-                    .height(44.dp)
+                    .heightIn(min = MinTouchTarget)
                     .clip(HudStyle.PanelShape)
                     .background(HudStyle.Pink)
                     .clickable(role = Role.Button, onClick = onFinish)
@@ -1597,6 +1703,11 @@ fun ArrivedCard(
                 )
             }
         }
+        arrived.trip?.let { trip ->
+            Spacer(modifier = Modifier.height(12.dp))
+            ArrivalSummary(trip = trip)
+        }
+        }
     }
 }
 
@@ -1610,7 +1721,7 @@ private fun ActionSquareButton(
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(MinTouchTarget)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(
@@ -1637,12 +1748,12 @@ private fun BarGlyphButton(
     val tint = if (selected) HudStyle.SelectedText else HudStyle.Text
     Box(
         modifier = modifier
-            .size(44.dp)
-            .padding(4.dp)
-            .clip(HudStyle.ChipShape)
-            .background(if (selected) HudStyle.SelectedFill else Color.Transparent)
+            .size(MinTouchTarget)
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
+            .semantics { contentDescription = description }
+            .padding(6.dp)
+            .clip(HudStyle.ChipShape)
+            .background(if (selected) HudStyle.SelectedFill else Color.Transparent),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(18.dp)) { glyph(tint) }
@@ -1754,6 +1865,13 @@ internal fun DrawScope.drawCloseGlyph(color: Color) {
     val inset = size.minDimension * 0.20f
     drawLine(color, Offset(inset, inset), Offset(size.width - inset, size.height - inset), stroke, StrokeCap.Round)
     drawLine(color, Offset(size.width - inset, inset), Offset(inset, size.height - inset), stroke, StrokeCap.Round)
+}
+
+internal fun DrawScope.drawPencilGlyph(color: Color) {
+    val w = size.width
+    val h = size.height
+    drawLine(color, Offset(w * 0.2f, h * 0.8f), Offset(w * 0.78f, h * 0.22f), strokeWidth = w * 0.2f)
+    drawLine(color, Offset(w * 0.05f, h * 0.95f), Offset(w * 0.2f, h * 0.8f), strokeWidth = w * 0.1f)
 }
 
 internal fun DrawScope.drawBackArrowGlyph(color: Color) {

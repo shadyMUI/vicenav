@@ -2,6 +2,7 @@ package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.net.HttpStatusException
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.Locale
 
 /**
@@ -22,23 +24,35 @@ import java.util.Locale
  *
  * The usage policy allows at most one request per second per app, so every call goes through a
  * process-wide throttle; a superseded (cancelled) search waiting for its slot never hits the
- * server. Results are requested in Italian.
+ * server. Recent answers are kept in memory (the policy asks clients to cache), and after an HTTP
+ * 403 or 429 no request is sent for [BLOCKED_PAUSE_MILLIS]. Results are requested in Italian.
  */
 class NominatimClient(
     private val client: OkHttpClient = ViceHttp.client,
     private val searchEndpoint: HttpUrl = "https://nominatim.openstreetmap.org/search".toHttpUrl(),
     private val reverseEndpoint: HttpUrl = "https://nominatim.openstreetmap.org/reverse".toHttpUrl(),
 ) {
+    private val bodies = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_CACHED_BODIES
+    }
+
     /**
      * Free-text search. With [near], two lookups are combined: towns and cities matching the text
      * anywhere (so "Trento" finds the city, not a local bus stop named Trento), then the places
      * inside a [SEARCH_RADIUS_METERS] box sorted by distance (so "via Roma" is the nearby one).
+     * The box is centred on a coarse grid, so the cached answer survives small GPS movements;
+     * distances are still measured from [near].
      */
     suspend fun search(query: String, near: GeoPoint?, limit: Int): List<PlaceSuggestion> {
         if (near == null) return fetch(buildSearchUrl(query, null, null, bounded = false, limit = limit), null)
-        val local = fetchParsed(buildSearchUrl(query, near, SEARCH_RADIUS_METERS, bounded = true, limit = limit), near)
+        val boxCenter = GeoPoint(
+            lat = Math.round(near.lat * TEXT_CELLS_PER_DEGREE) / TEXT_CELLS_PER_DEGREE,
+            lon = Math.round(near.lon * TEXT_CELLS_PER_DEGREE) / TEXT_CELLS_PER_DEGREE,
+        )
+        val local = fetchParsed(buildSearchUrl(query, boxCenter, SEARCH_RADIUS_METERS, bounded = true, limit = limit), near)
         val wide = try {
-            fetchParsed(buildSearchUrl(query, near, SEARCH_RADIUS_METERS, bounded = false, limit = limit), near)
+            fetchParsed(buildSearchUrl(query, boxCenter, SEARCH_RADIUS_METERS, bounded = false, limit = limit), near)
         } catch (cancelled: kotlin.coroutines.cancellation.CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -84,7 +98,7 @@ class NominatimClient(
     }
 
     suspend fun reverse(location: GeoPoint): PlaceSuggestion? {
-        val body = throttled { client.getText(buildReverseUrl(location)) }
+        val body = fetchBody(buildReverseUrl(location))
         return withContext(Dispatchers.Default) { NominatimParser.parseReverse(body, location) }
     }
 
@@ -92,8 +106,17 @@ class NominatimClient(
         fetchParsed(url, near).map { it.suggestion }
 
     private suspend fun fetchParsed(url: HttpUrl, near: GeoPoint?): List<NominatimParser.Parsed> {
-        val body = throttled { client.getText(url) }
+        val body = fetchBody(url)
         return withContext(Dispatchers.Default) { NominatimParser.parse(body, near) }
+    }
+
+    /** Body of [url] from the memory cache, or from the server (only successful answers are kept). */
+    private suspend fun fetchBody(url: HttpUrl): String {
+        val key = url.toString()
+        synchronized(bodies) { bodies[key] }?.let { return it }
+        val body = throttled { client.getText(url) }
+        synchronized(bodies) { bodies[key] = body }
+        return body
     }
 
     internal fun buildSearchUrl(
@@ -148,9 +171,15 @@ class NominatimClient(
         internal val CATEGORY_RADII_METERS = listOf(250.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 8_000.0, 16_000.0)
         private const val METERS_PER_DEGREE_LAT = 111_320.0
         private const val MIN_INTERVAL_MILLIS = 1_100L
+        private const val MAX_CACHED_BODIES = 100
+        private const val TEXT_CELLS_PER_DEGREE = 100.0
+        private const val BLOCKED_PAUSE_MILLIS = 5 * 60_000L
+
+        /** Two results with the same label closer than this are one place mapped twice. */
+        internal const val SAME_PLACE_METERS = 80.0
 
         /** Settlements and larger areas (city, town, county...) in Nominatim `place_rank` terms. */
-        private const val MAX_SETTLEMENT_PLACE_RANK = 16
+        internal const val MAX_SETTLEMENT_PLACE_RANK = 16
 
         /** Towns from the wide lookup first, then local places nearest first, then the rest. */
         internal fun mergeTextResults(
@@ -176,21 +205,24 @@ class NominatimClient(
 
         /**
          * Combines results from progressive radii without dropping closer places from smaller
-         * boxes, deduplicating by OSM id and normalized `(title, subtitle)`, sorted nearest first.
+         * boxes, deduplicating by OSM id and by normalized `(title, subtitle)` within [SAME_PLACE_METERS]
+         * (two unnamed car parks on one street are different places), sorted nearest first.
          */
         internal fun mergeCategoryResults(
             batches: List<List<PlaceSuggestion>>,
             limit: Int,
         ): List<PlaceSuggestion> {
             val byId = LinkedHashMap<String, PlaceSuggestion>()
-            val seenLabels = HashSet<Pair<String, String>>()
+            val seenLabels = HashMap<Pair<String, String>, MutableList<GeoPoint>>()
             for (batch in batches) {
                 for (item in batch) {
+                    if (item.id in byId) continue
                     val labelKey = item.title.trim().lowercase(Locale.ITALIAN) to
                         item.subtitle.trim().lowercase(Locale.ITALIAN)
-                    if (item.id in byId || labelKey in seenLabels) continue
+                    val sameLabel = seenLabels.getOrPut(labelKey) { mutableListOf() }
+                    if (sameLabel.any { it.distanceTo(item.location) < SAME_PLACE_METERS }) continue
                     byId[item.id] = item
-                    seenLabels.add(labelKey)
+                    sameLabel.add(item.location)
                 }
             }
             return byId.values
@@ -199,14 +231,29 @@ class NominatimClient(
         }
 
         private val throttleMutex = Mutex()
-        private var lastRequestAt = 0L
+        private var lastRequestNanos: Long? = null
+
+        /** Open for a while after Nominatim answered 403 / 429 (blocked or too many requests). */
+        internal val blockedPause = ServiceBreaker(BLOCKED_PAUSE_MILLIS)
+
+        /** Time left before the next request may start, never more than [MIN_INTERVAL_MILLIS]. */
+        internal fun throttleWaitMillis(lastRequestNanos: Long?, nowNanos: Long): Long {
+            val last = lastRequestNanos ?: return 0L
+            return (MIN_INTERVAL_MILLIS - (nowNanos - last) / 1_000_000L).coerceIn(0L, MIN_INTERVAL_MILLIS)
+        }
 
         /** Runs [block] at most once per [MIN_INTERVAL_MILLIS] across the whole process. */
         internal suspend fun <T> throttled(block: suspend () -> T): T = throttleMutex.withLock {
-            val wait = lastRequestAt + MIN_INTERVAL_MILLIS - System.currentTimeMillis()
+            if (blockedPause.isOpen) throw IOException("Nominatim paused after a refused request")
+            val wait = throttleWaitMillis(lastRequestNanos, System.nanoTime())
             if (wait > 0) delay(wait)
-            lastRequestAt = System.currentTimeMillis()
-            block()
+            lastRequestNanos = System.nanoTime()
+            try {
+                block()
+            } catch (error: HttpStatusException) {
+                if (error.code == 403 || error.code == 429) blockedPause.open()
+                throw error
+            }
         }
 
         /** Nominatim special phrases differ from the Photon queries for a few categories. */
@@ -248,10 +295,22 @@ object NominatimParser {
         val placeRank: Int? = null,
     )
 
+    /**
+     * Streets and areas are split into many OSM elements, so they are deduplicated by label;
+     * places are deduplicated by id, because two unnamed car parks on one street share the label.
+     */
     fun parse(body: String, near: GeoPoint? = null): List<Parsed> =
         json.decodeFromString<List<NominatimPlace>>(body)
             .mapNotNull { it.toParsed(near) }
-            .distinctBy { it.suggestion.title to it.suggestion.subtitle }
+            .distinctBy<Parsed, Any> {
+                if (it.osmTag.substringBefore(':') in POI_KEYS) {
+                    it.suggestion.id
+                } else {
+                    it.suggestion.title to it.suggestion.subtitle
+                }
+            }
+
+    private val POI_KEYS = setOf("amenity", "shop", "tourism", "leisure", "healthcare", "office", "craft")
 
     fun parseReverse(body: String, near: GeoPoint? = null): PlaceSuggestion? {
         if (body.contains("\"error\"")) return null
@@ -294,6 +353,7 @@ object NominatimParser {
                 subtitle = subtitle,
                 location = location,
                 distanceMeters = near?.distanceTo(location),
+                isSettlement = (placeRank ?: Int.MAX_VALUE) <= NominatimClient.MAX_SETTLEMENT_PLACE_RANK,
             ),
             osmTag = osmTagKey,
             hasExplicitName = !name.isNullOrBlank(),

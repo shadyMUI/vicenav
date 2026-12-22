@@ -281,9 +281,7 @@ class MockRoute(
             distanceMeters.coerceIn(0.0, totalLengthMeters)
         }
         // Zero-length segments (duplicate vertices) would give a meaningless bearing: skip them.
-        val segment = segments.firstOrNull { it.length > 0.0 && wrapped <= it.startDistance + it.length }
-            ?: segments.lastOrNull { it.length > 0.0 }
-            ?: segments.last()
+        val segment = segmentAt(wrapped)
         val t = if (segment.length > 0.0) {
             ((wrapped - segment.startDistance) / segment.length).coerceIn(0.0, 1.0)
         } else {
@@ -294,6 +292,18 @@ class MockRoute(
             lon = segment.start.lon + (segment.end.lon - segment.start.lon) * t,
             bearingDeg = segment.bearingDeg,
         )
+    }
+
+    /** First segment with a length that reaches [distance] (binary search: routes have thousands). */
+    private fun segmentAt(distance: Double): Segment {
+        var low = 0
+        var high = segments.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (segments[middle].startDistance + segments[middle].length < distance) low = middle + 1 else high = middle
+        }
+        while (low < segments.size && segments[low].length <= 0.0) low++
+        return segments.getOrNull(low) ?: segments.lastOrNull { it.length > 0.0 } ?: segments.last()
     }
 
     private fun wrapFraction(fraction: Double): Double {

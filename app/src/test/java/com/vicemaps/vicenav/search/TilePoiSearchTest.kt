@@ -2,7 +2,18 @@ package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.ui.drive.DriveViewModel
+import com.vicemaps.vicenav.i18n.EnglishTexts
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -10,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 
 class TilePoiSearchTest {
@@ -160,6 +172,93 @@ class TilePoiSearchTest {
         assertEquals(2, source.instantSearch("ristornte", center, 10).size)
         assertEquals(afterPrefetch, fetches)
         assertEquals(source.tileKeyFor(center), source.tileKeyFor(GeoPoint(center.lat + 0.0001, center.lon)))
+    }
+
+    @Test
+    fun `partly typed name with a typo is found`() = runBlocking {
+        assertEquals("Fradiavolo Pizzeria", source().searchByName("fardia", center, limit = 5).first().suggestion.title)
+        // Shorter fragments stay below the threshold: they would match too many names.
+        assertTrue(PoiNameMatcher.score("frdia", "Fradiavolo") < TilePoiSource.MIN_NAME_SCORE)
+    }
+
+    @Test
+    fun `a cancelled search returns at once and its download is reused`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val network = CompletableDeferred<Unit>()
+        val fetches = AtomicInteger()
+        val source = TilePoiSource(fetchTile = { _, _, _ ->
+            fetches.incrementAndGet()
+            started.complete(Unit)
+            network.await()
+            centerTile
+        })
+        val first = launch { source.poisAround(center, 0) }
+        started.await()
+        withTimeout(5_000) { first.cancelAndJoin() }
+        val second = async { source.poisAround(center, 0) }
+        network.complete(Unit)
+        assertEquals(6, second.await().size)
+        assertEquals(1, fetches.get())
+        source.close()
+    }
+
+    @Test
+    fun `places found in a wider ring are published before the search ends`() = runBlocking {
+        val vetTile = tile(listOf(FakePoi(11, "Ambulatorio Blu", "veterinary", "veterinary", 10, 10)))
+        val source = TilePoiSource(fetchTile = { _, x, y -> if (x == cx + 1 && y == cy) vetTile else null })
+        val partials = ArrayList<List<String>>()
+        val found = source.searchCategories(NearbyCategories.forQueryAll("veterinario"), center, limit = 60) { partial ->
+            partials.add(partial.map { it.title })
+        }
+        assertEquals(listOf("Ambulatorio Blu"), found.map { it.title })
+        assertEquals(listOf(listOf("Ambulatorio Blu")), partials) // published once, not again for equal rings
+    }
+
+    @Test
+    fun `few hospitals in the tiles are extended online with wide boxes only`() = runBlocking {
+        val hospitalTile = tile(
+            listOf(
+                FakePoi(11, "Ospedale Vicino", "hospital", "hospital", 2048, 2048),
+                FakePoi(21, "Clinica Privata", "hospital", "clinic", 2100, 2050),
+            ),
+        )
+        val answer = (1..5).joinToString(",", "[", "]") { i ->
+            """{"lat":"${center.lat + 0.07 + i * 0.001}","lon":"${center.lon}","osm_type":"way","osm_id":$i,"category":"amenity","type":"hospital","name":"Ospedale $i"}"""
+        }
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor(
+            Interceptor { chain ->
+                requests.incrementAndGet()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fake")
+                    .body(answer.toResponseBody()).build()
+            },
+        ).build()
+        val repository = GeocodingRepository(
+            client = client,
+            tilePois = TilePoiSource(fetchTile = { _, x, y -> if (x == cx && y == cy) hospitalTile else null }),
+            typedBackupDelayMillis = 0L,
+        )
+        val hospital = NearbyCategories.forQuery("pronto soccorso")!!
+        suspend fun search(extend: Boolean) = repository.searchNearby(
+            query = hospital.searchQuery, osmTag = hospital.osmTag, near = center, category = hospital, extendSparse = extend,
+        ).map { it.title }
+
+        assertEquals(listOf("Ospedale Vicino"), search(extend = false))
+        assertEquals(0, requests.get())
+        assertEquals(listOf("Ospedale Vicino") + (1..5).map { "Ospedale $it" }, search(extend = true))
+        assertEquals(1, requests.get())
+    }
+
+    @Test
+    fun `places without a specific label never show the raw osm value`() = with(TilePoiSource) {
+        fun label(subclass: String, className: String) =
+            TilePoi("N1", null, className, subclass, center).toSuggestion(center).title
+        assertEquals("Biblioteca", label("library", "library"))
+        assertEquals("Municipio", label("townhall", "town_hall"))
+        assertEquals("Drogheria", label("chemist", "shop"))
+        assertEquals("Negozio", label("bag", "shop"))
+        assertEquals("Luogo", label("something_new", "unknown"))
+        assertEquals(emptyList<String>(), TilePoiSource.placeLabels.filter { it !in EnglishTexts.map })
     }
 
     @Test

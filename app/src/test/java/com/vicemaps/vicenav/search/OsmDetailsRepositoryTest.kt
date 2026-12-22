@@ -4,6 +4,7 @@ import com.vicemaps.vicenav.core.model.GeoPoint
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,5 +46,16 @@ class OsmDetailsRepositoryTest {
         assertFalse(PoiDetails(phone = "+39 055 1234567").isEmpty)
         assertFalse(PoiDetails(website = "https://example.org").isEmpty)
         assertFalse(PoiDetails(openingHours = "Mo-Su 09:00-20:00").isEmpty)
+    }
+
+    @Test
+    fun `a neighbour with another name is not matched`() {
+        val here = GeoPoint(45.0700, 7.5180)
+        fun place(id: String, title: String, lat: Double) = PlaceSuggestion(id, title, "", GeoPoint(lat, 7.5180))
+        val neighbour = place("N1", "Ferramenta Rossi", 45.0701)
+        val venue = place("N2", "Bar Centrale", 45.0703)
+        val farBranch = place("N3", "Bar Centrale", 45.0800)
+        assertEquals("N2", repository.pickMatch(listOf(neighbour, venue, farBranch), here, "Bar Centrale")?.id)
+        assertNull(repository.pickMatch(listOf(neighbour, farBranch), here, "Bar Centrale"))
     }
 }

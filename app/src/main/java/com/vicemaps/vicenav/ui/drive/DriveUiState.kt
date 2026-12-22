@@ -5,6 +5,7 @@ import com.vicemaps.vicenav.i18n.AppLanguage
 import com.vicemaps.vicenav.trips.TripRecord
 import com.vicemaps.vicenav.config.MapLayerMode
 import com.vicemaps.vicenav.config.RecentDestination
+import com.vicemaps.vicenav.config.ResumableTrip
 import com.vicemaps.vicenav.config.SavedPlace
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
@@ -76,6 +77,18 @@ data class DriveUiState(
     val cameraSwitch: CameraSwitchRequest? = null,
     /** Incremented to frame search result pins and the user position on the map. */
     val searchResultsFrameSeq: Int = 0,
+    /** Volume of the spoken instructions, 0..1. */
+    val voiceVolume: Float = 1f,
+    /** Texts searched last, newest first. */
+    val recentSearches: List<String> = emptyList(),
+    /** Guidance interrupted when the app was closed, offered again at startup. */
+    val resumableTrip: ResumableTrip? = null,
+    /** Guiding with the real GPS, but no usable position is arriving (tunnel, garage...). */
+    val gpsSignalLost: Boolean = false,
+    /** Precise location allowed; approximate positions are not enough for guidance. */
+    val hasPreciseLocation: Boolean = false,
+    /** Short message shown for a few seconds, already in the app language. */
+    val notice: String? = null,
     /** Non-null while the offline maps download screen is open. */
     val offline: OfflineUiState? = null,
 ) {

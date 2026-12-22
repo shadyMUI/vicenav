@@ -175,4 +175,18 @@ class MapControllerTest {
         controller.onMapBearingChanged(450.0)
         assertEquals(90.0, controller.mapBearing.value, 0.001)
     }
+
+    @Test
+    fun `walking guidance uses the compass at low speed and the car does not`() {
+        val controller = MapController()
+        controller.setNavigationLock(true, useCompassAtLowSpeed = true)
+        controller.onLocation(fix(speedKmh = 4f, bearing = 30f))
+        controller.setDeviceHeading(120f)
+        repeat(30) { controller.tick(0.05) }
+        assertEquals(120.0, controller.marker.value!!.puckBearingDeg, 1.0)
+
+        controller.setNavigationLock(true)
+        repeat(30) { controller.tick(0.05) }
+        assertEquals(30.0, controller.marker.value!!.puckBearingDeg, 1.0)
+    }
 }

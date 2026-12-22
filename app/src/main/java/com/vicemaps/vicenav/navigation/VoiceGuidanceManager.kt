@@ -5,17 +5,20 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Bundle
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.max
 
 /**
- * Italian TextToSpeech manager with proper navigation AudioFocus ducking, speed-aware distance
- * thresholds and anti-spam tracking. Completely decoupled from Compose so it can be shared with
+ * Italian TextToSpeech manager with proper navigation AudioFocus ducking. What to say and when is
+ * decided by [VoicePromptPlanner]. Completely decoupled from Compose so it can be shared with
  * Android Auto.
  */
 class VoiceGuidanceManager(
@@ -43,14 +46,25 @@ class VoiceGuidanceManager(
     @Volatile
     private var mode: VoiceGuidanceMode = VoiceGuidanceMode.FULL_VOICE
 
-    private val spokenKeys = HashSet<Pair<Int, Int>>()
-    private var announcedArrival = false
+    /** Loudness of the voice relative to the media stream, 0..1. */
+    @Volatile
+    private var volume: Float = 1f
+
+    private val _unavailable = MutableStateFlow(false)
+
+    /** True when the phone has no working text-to-speech engine, so guidance cannot be spoken. */
+    val unavailable: StateFlow<Boolean> = _unavailable.asStateFlow()
+
+    private val planner = VoicePromptPlanner()
+    private val pendingUtterances = PendingUtterances()
     private var lastRerouteAnnounceAtMillis: Long? = null
 
     private val tts: TextToSpeech = TextToSpeech(appContext) { status ->
         if (status == TextToSpeech.SUCCESS) {
             configureLanguage()
             ready = true
+        } else {
+            _unavailable.value = true
         }
     }
 
@@ -60,18 +74,14 @@ class VoiceGuidanceManager(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
 
-                override fun onDone(utteranceId: String?) {
-                    abandonAudioFocus()
-                }
+                override fun onDone(utteranceId: String?) = onUtteranceEnded(utteranceId)
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = onUtteranceEnded(utteranceId)
 
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    abandonAudioFocus()
-                }
+                override fun onError(utteranceId: String?) = onUtteranceEnded(utteranceId)
 
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    abandonAudioFocus()
-                }
+                override fun onError(utteranceId: String?, errorCode: Int) = onUtteranceEnded(utteranceId)
             },
         )
     }
@@ -97,120 +107,18 @@ class VoiceGuidanceManager(
         }
     }
 
-    /** Clears spoken prompt history when a new route starts or replaces the active one. */
-    fun resetForNewRoute() {
-        spokenKeys.clear()
-        announcedArrival = false
+    /** Voice loudness from 0 (silent) to 1 (same as the media volume), from the next sentence on. */
+    fun setVolume(newVolume: Float) {
+        volume = newVolume.coerceIn(0f, 1f)
     }
+
+    /** Clears spoken prompt history when a new route starts or replaces the active one. */
+    fun resetForNewRoute() = planner.reset()
 
     /** Evaluates speed-aware distance thresholds and speaks at most once per `(stepIndex, threshold)`. */
     fun onNavigationUpdate(update: NavigationUpdate, speedKmh: Float) {
-        val currentMode = mode
-        if (currentMode == VoiceGuidanceMode.MUTED) return
-
-        if (update.arrived) {
-            if (!announcedArrival) {
-                val text = ItalianManeuverFormatter.formatTtsAnnouncement(update.currentStep, thresholdMeters = null)
-                if (speak(text)) {
-                    announcedArrival = true
-                }
-            }
-            return
-        }
-
-        val step = update.currentStep
-        val stepIndex = update.currentStepIndex
-        val dist = update.distanceToNextManeuverMeters
-        val stepLen = update.approachDistanceMeters
-        val speedMs = (speedKmh.coerceAtLeast(0f) / 3.6)
-
-        // Imminent turn: time-based lead (~6.5 s at speed, min 65 m, max 240 m).
-        val imminentTrigger = max(THRESHOLD_50_TRIGGER_METERS, speedMs * IMMINENT_LEAD_SECONDS)
-            .coerceAtMost(IMMINENT_MAX_METERS)
-        if (dist <= imminentTrigger && !isSpoken(stepIndex, THRESHOLD_50)) {
-            val isArrive = step.maneuverType.equals("arrive", ignoreCase = true)
-            if (isArrive) {
-                markSpoken(stepIndex, THRESHOLD_50)
-            } else {
-                val spokenDist = if (dist >= IMMINENT_SPEAK_DISTANCE_MIN_METERS) dist else null
-                val text = ItalianManeuverFormatter.formatTtsAnnouncement(
-                    step = step,
-                    thresholdMeters = THRESHOLD_50,
-                    spokenDistanceMeters = spokenDist,
-                )
-                if (speak(text)) markSpoken(stepIndex, THRESHOLD_50)
-            }
-            return
-        }
-
-        if (currentMode != VoiceGuidanceMode.FULL_VOICE) return
-
-        // ~200 m warning: only when the approach segment is longer than 260 m.
-        if (dist in THRESHOLD_200_MIN_METERS..THRESHOLD_200_MAX_METERS &&
-            stepLen > STEP_MIN_FOR_200_METERS &&
-            !isSpoken(stepIndex, THRESHOLD_200)
-        ) {
-            val text = ItalianManeuverFormatter.formatTtsAnnouncement(
-                step = step,
-                thresholdMeters = THRESHOLD_200,
-                spokenDistanceMeters = dist,
-            )
-            if (speak(text)) markSpoken(stepIndex, THRESHOLD_200)
-            return
-        }
-
-        // ~500 m warning: longer segments (> 650 m) or faster roads (> 55 km/h).
-        if (dist in THRESHOLD_500_MIN_METERS..THRESHOLD_500_MAX_METERS &&
-            (stepLen > STEP_MIN_FOR_500_METERS || speedKmh > SPEED_MIN_FOR_500_KMH) &&
-            !isSpoken(stepIndex, THRESHOLD_500)
-        ) {
-            val text = ItalianManeuverFormatter.formatTtsAnnouncement(
-                step = step,
-                thresholdMeters = THRESHOLD_500,
-                spokenDistanceMeters = dist,
-            )
-            if (speak(text)) markSpoken(stepIndex, THRESHOLD_500)
-            return
-        }
-
-        // ~1 km warning: fast roads or long approaches.
-        if (dist in THRESHOLD_1000_MIN_METERS..THRESHOLD_1000_MAX_METERS &&
-            (stepLen > STEP_MIN_FOR_1000_METERS || speedKmh >= SPEED_MIN_FOR_1000_KMH) &&
-            !isSpoken(stepIndex, THRESHOLD_1000)
-        ) {
-            val text = ItalianManeuverFormatter.formatTtsAnnouncement(
-                step = step,
-                thresholdMeters = THRESHOLD_1000,
-                spokenDistanceMeters = dist,
-            )
-            if (speak(text)) markSpoken(stepIndex, THRESHOLD_1000)
-            return
-        }
-
-        // ~2 km warning: motorway speed on long approaches.
-        if (dist in THRESHOLD_2000_MIN_METERS..THRESHOLD_2000_MAX_METERS &&
-            stepLen > STEP_MIN_FOR_2000_METERS &&
-            speedKmh >= SPEED_MIN_FOR_2000_KMH &&
-            !isSpoken(stepIndex, THRESHOLD_2000)
-        ) {
-            val text = ItalianManeuverFormatter.formatTtsAnnouncement(
-                step = step,
-                thresholdMeters = THRESHOLD_2000,
-                spokenDistanceMeters = dist,
-            )
-            if (speak(text)) markSpoken(stepIndex, THRESHOLD_2000)
-            return
-        }
-
-        // Long straight reassurance when entering a stretch >= 2,5 km.
-        val type = step.maneuverType.lowercase(Locale.ROOT)
-        if (dist >= THRESHOLD_CONTINUE_MIN_METERS &&
-            type !in NON_CONTINUE_TYPES &&
-            !isSpoken(stepIndex, THRESHOLD_CONTINUE)
-        ) {
-            val text = ItalianManeuverFormatter.formatContinueAnnouncement(dist, step.displayRoad)
-            if (speak(text)) markSpoken(stepIndex, THRESHOLD_CONTINUE)
-        }
+        val prompt = planner.next(update, speedKmh, mode) ?: return
+        if (speak(prompt.text)) planner.onSpoken(prompt)
     }
 
     /** Speaks "Ricalcolo del percorso" at most once per [REROUTE_ANNOUNCE_COOLDOWN_MILLIS]. */
@@ -226,11 +134,11 @@ class VoiceGuidanceManager(
 
     /**
      * Safety alerts (speed camera, faster route): spoken in full voice and alerts-only modes,
-     * queued after any instruction already being read.
+     * queued after any instruction already being read, and read again if one cuts them.
      */
     fun announceAlert(text: String) {
         if (mode == VoiceGuidanceMode.MUTED) return
-        speak(text, queue = TextToSpeech.QUEUE_ADD)
+        speak(text, isAlert = true)
     }
 
     private var toneGenerator: ToneGenerator? = null
@@ -245,6 +153,7 @@ class VoiceGuidanceManager(
     }
 
     fun stop() {
+        pendingUtterances.clear()
         runCatching { tts.stop() }
         abandonAudioFocus()
     }
@@ -257,24 +166,35 @@ class VoiceGuidanceManager(
         toneGenerator = null
     }
 
-    private fun isSpoken(stepIndex: Int, threshold: Int): Boolean =
-        (stepIndex to threshold) in spokenKeys
-
-    private fun markSpoken(stepIndex: Int, threshold: Int) {
-        spokenKeys.add(stepIndex to threshold)
+    /** Instructions replace what is being read; alerts wait for their turn. */
+    private fun speak(text: String, isAlert: Boolean = false): Boolean {
+        if (!ready || text.isBlank()) return false
+        val now = clockMillis()
+        if (isAlert) return enqueue(text, TextToSpeech.QUEUE_ADD, isAlert = true, createdAtMillis = now)
+        val interrupted = pendingUtterances.flush(now)
+        val spoken = enqueue(text, TextToSpeech.QUEUE_FLUSH, isAlert = false, createdAtMillis = now)
+        if (spoken) {
+            interrupted.forEach { alert ->
+                enqueue(alert.text, TextToSpeech.QUEUE_ADD, isAlert = true, createdAtMillis = alert.createdAtMillis)
+            }
+        }
+        return spoken
     }
 
-    private fun speak(text: String, queue: Int = TextToSpeech.QUEUE_FLUSH): Boolean {
-        if (!ready || text.isBlank()) return false
-        val focusResult = audioManager.requestAudioFocus(focusRequest)
-        if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_FAILED) return false
+    private fun enqueue(text: String, queue: Int, isAlert: Boolean, createdAtMillis: Long): Boolean {
         val id = "vicenav-${utteranceCounter.incrementAndGet()}"
-        val result = tts.speak(text, queue, null, id)
-        if (result != TextToSpeech.SUCCESS) {
-            abandonAudioFocus()
-            return false
-        }
-        return true
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume) }
+        // Registered first, so an utterance ending right now does not release the audio focus.
+        pendingUtterances.add(id, text, isAlert, createdAtMillis)
+        val accepted = audioManager.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED &&
+            tts.speak(text, queue, params, id) == TextToSpeech.SUCCESS
+        if (!accepted) onUtteranceEnded(id)
+        return accepted
+    }
+
+    /** Lets other audio return to full volume once nothing else is waiting to be read. */
+    private fun onUtteranceEnded(utteranceId: String?) {
+        if (utteranceId != null && pendingUtterances.remove(utteranceId)) abandonAudioFocus()
     }
 
     private fun abandonAudioFocus() {
@@ -284,40 +204,6 @@ class VoiceGuidanceManager(
     private companion object {
         const val WARNING_TONE_VOLUME = 85
         const val WARNING_TONE_MILLIS = 450
-        const val THRESHOLD_CONTINUE = 10_000
-        const val THRESHOLD_2000 = 2000
-        const val THRESHOLD_1000 = 1000
-        const val THRESHOLD_500 = 500
-        const val THRESHOLD_200 = 200
-        const val THRESHOLD_50 = 50
-
-        const val THRESHOLD_CONTINUE_MIN_METERS = 2_500.0
-        val NON_CONTINUE_TYPES = setOf("arrive", "waypoint", "transit", "walk")
-
-        const val THRESHOLD_2000_MIN_METERS = 1750.0
-        const val THRESHOLD_2000_MAX_METERS = 2200.0
-        const val STEP_MIN_FOR_2000_METERS = 2400.0
-        const val SPEED_MIN_FOR_2000_KMH = 80f
-
-        const val THRESHOLD_1000_MIN_METERS = 850.0
-        const val THRESHOLD_1000_MAX_METERS = 1150.0
-        const val STEP_MIN_FOR_1000_METERS = 1300.0
-        const val SPEED_MIN_FOR_1000_KMH = 70f
-
-        const val THRESHOLD_500_MIN_METERS = 380.0
-        const val THRESHOLD_500_MAX_METERS = 580.0
-        const val STEP_MIN_FOR_500_METERS = 650.0
-        const val SPEED_MIN_FOR_500_KMH = 55f
-
-        const val THRESHOLD_200_MIN_METERS = 130.0
-        const val THRESHOLD_200_MAX_METERS = 260.0
-        const val STEP_MIN_FOR_200_METERS = 260.0
-
-        const val THRESHOLD_50_TRIGGER_METERS = 65.0
-        const val IMMINENT_LEAD_SECONDS = 6.5
-        const val IMMINENT_MAX_METERS = 240.0
-        const val IMMINENT_SPEAK_DISTANCE_MIN_METERS = 120.0
-
         const val REROUTE_ANNOUNCE_COOLDOWN_MILLIS = 60_000L
     }
 }

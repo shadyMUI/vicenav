@@ -51,6 +51,8 @@ object TripHistory {
     fun add(history: List<TripRecord>, record: TripRecord): List<TripRecord> =
         (listOf(record) + history.filterNot { it.id == record.id }).take(MAX_TRIPS)
 
+    fun remove(history: List<TripRecord>, id: String): List<TripRecord> = history.filterNot { it.id == id }
+
     fun totals(history: List<TripRecord>): TripTotals = TripTotals(
         trips = history.size,
         distanceMeters = history.sumOf { it.distanceMeters },

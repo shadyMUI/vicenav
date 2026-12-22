@@ -1,76 +1,93 @@
 # ViceNav
 
-Navigatore turn-by-turn per Android con estetica Vice City / GTA 6: mappa MapLibre, routing OSRM/Valhalla, mappe offline, navigazione in background con notifica e widget, ricerca Photon, guida vocale in italiano e 26 icone POI personalizzate.
+Navigatore turn-by-turn per Android con estetica Vice City / GTA 6: mappa MapLibre, percorsi in auto, a piedi, in bici e con i mezzi, mappe, ricerca e percorsi offline, guida in background con notifica e widget, interfaccia e voce in italiano e in inglese. Gratis, senza account, senza chiavi API e senza tracciamento.
 
 ![Navigazione](screenshots/app/04_navigazione.png)
 
-## Download APK
+## Scaricare l'APK
 
-L'APK pronto da installare e' nella sezione [Releases](../../releases/latest):
+- Sito: <https://shadymui.github.io/vicenav/>
+- File diretto: [`vicenav-debug.apk`](https://github.com/shadyMUI/vicenav/releases/download/v1.0.0-debug/vicenav-debug.apk) (versione 1.3.0, circa 62 MB)
 
-- `ViceNav-v1.1.0.apk` (build debug, Android 8.0 o superiore)
-- Sul telefono va abilitata l'installazione da origini sconosciute.
+Serve Android 8.0 o superiore. È una build debug per installazione manuale: sul telefono va consentita l'installazione da origini sconosciute.
 
 ## Funzioni
 
-- Mappa MapLibre con temi Vice Day / Vice Night e tema automatico in base all'ora.
-- Nomi di citta', quartieri e vie con gerarchia e comparsa progressiva in base allo zoom.
-- Bussola con lancetta rosa (nord) / bianca che ruota in tempo reale e pallino posizione orientato come il telefono da fermo.
-- Navigazione bloccata sul veicolo: pallino sempre rivolto in avanti e mappa che segue; puoi spostarti liberamente e riagganciare con il pulsante della posizione.
-- 26 categorie di icone POI (rosa, pittogramma bianco) e scheda dettagli con foto (Wikimedia Commons per nome e nei dintorni, oppure foto di strada Panoramax per negozi e attività), informazioni (Wikipedia e OpenStreetMap: indirizzo, orari, telefono, sito) e recensioni open data (Mangrove).
-- Ricerca Photon con chip rapide (carburante, parcheggio, cibo, bar, riparazioni), ricerca vocale e destinazioni recenti.
-- Navigazione turn-by-turn: banner manovra, corsie, indicazioni vocali TTS in italiano, soglie 500/200/50 m, reroute automatico.
-- Quattro modi di viaggio: auto, mezzi pubblici (bus, metro, treni), a piedi e bici.
-- Filtri auto "Evita pedaggi" e "Evita autostrade" nel riepilogo del percorso, prima di partire (routing Valhalla).
-- Percorsi alternativi, tappe intermedie e panoramica del percorso.
-- Mappe offline solo mappa e POI: scegli un'area col cerchio al centro, sposta la mappa, scegli il raggio (1-10 km) e scarica; senza rete la mappa resta visibile nell'area scaricata.
-- Navigazione in background: durante la navigazione resta attiva anche con app chiusa o telefono bloccato, con notifica personalizzata visibile sullo schermo di blocco e widget home (manovra, ETA, distanza).
-- Schermo sempre acceso solo durante la navigazione.
-- Condivisione dell'ETA tramite link OpenStreetMap.
-- GPS reale o guida simulata, impostazioni per tema, voce e icone POI.
-- 72 unit test.
+**Mappa**
+- Temi giorno, notte e automatico in base all'ora; livelli standard, satellite, trasporti e bici; edifici 3D alla loro altezza reale (disattivabili).
+- 26 categorie di icone POI, scala metrica, bussola, animazione della camera attivabile o meno.
+
+**Ricerca**
+- Risultati mentre scrivi, anche con errori di battitura, per nome o per categoria ("cibo", "farmacia"), con pin sulla mappa e "Cerca in questa zona".
+- Filtri "Più vicini" e "Aperto ora", ricerca vocale, ricerche e destinazioni recenti, Casa, Lavoro e luoghi salvati (rinominabili).
+- Scheda luogo con foto, Wikipedia, indirizzo, orari, telefono, sito e recensioni open data.
+- Apre link `geo:`, `google.navigation:`, OpenStreetMap e Google Maps, coordinate e testi condivisi da altre app. I link brevi `maps.app.goo.gl` non contengono la posizione e non sono supportati.
+
+**Percorsi**
+- Auto, mezzi pubblici, piedi e bici; alternative, tappe intermedie, panoramica, filtri "Evita pedaggi" e "Evita autostrade".
+- Salita e discesa per piedi e bici, meteo previsto all'arrivo.
+
+**Guida**
+- Banner con manovra, corsie, uscite e manovra successiva; voce completa, breve o muta, con volume regolabile.
+- Limite di velocità con avviso, autovelox, ricalcolo automatico, proposta di un percorso più veloce, parcheggi vicino alla destinazione, ricerca lungo il percorso.
+- Avviso se il segnale GPS si perde; un viaggio interrotto si può riprendere.
+- Continua in background con notifica, schermata di blocco e widget; scorciatoie per Cerca, Casa e Lavoro.
+- Cronologia viaggi con statistiche, salvata solo sul telefono; condivisione dell'arrivo previsto.
+- GPS reale oppure guida simulata.
+
+**Offline**
+- Scarichi un'area da 1 a 10 km di raggio: senza rete restano mappa, POI, ricerca nell'area e calcolo del percorso (approssimato, segnalato in app).
 
 ## Compilare
 
 Requisiti: JDK 17, Android SDK 36.
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-L'APK viene creato in `app/build/outputs/apk/debug/app-debug.apk`. In alternativa aprire il progetto in Android Studio.
+L'APK viene creato in `app/build/outputs/apk/debug/app-debug.apk`. I test unitari sono 317.
 
 ## Servizi esterni
 
-L'app non richiede chiavi API. Usa servizi pubblici e gratuiti:
+Nessuna chiave API. L'app contatta solo questi servizi pubblici e gratuiti, inviando ciò che serve alla richiesta (testo cercato, coordinate, tratto di percorso):
 
-- Tile mappa: OpenFreeMap (`tiles.openfreemap.org`)
-- Ricerca e geocodifica: Photon (`photon.komoot.io`)
-- Routing auto: OSRM demo (`router.project-osrm.org`)
-- Routing auto con filtri pedaggi/autostrade: FOSSGIS Valhalla (`valhalla1.openstreetmap.de`)
-- Routing piedi e bici: FOSSGIS (`routing.openstreetmap.de`)
-- Mezzi pubblici: Transitous (`api.transitous.org`) per tutta l'Italia
-- Dettagli POI: OSM API (`api.openstreetmap.org`)
-- Foto POI: Wikimedia Commons (`commons.wikimedia.org`) e Panoramax (`api.panoramax.xyz`)
-- Info POI: Wikipedia in italiano (`it.wikipedia.org`)
-- Recensioni POI: Mangrove (`api.mangrove.reviews`), open data senza chiave
-- Tile offline: le tile passano da un proxy locale (`127.0.0.1`) che serve prima la cache su disco
+| Uso | Servizio |
+| --- | --- |
+| Mappa e POI | OpenFreeMap (`tiles.openfreemap.org`) |
+| Satellite | Esri World Imagery (`server.arcgisonline.com`) |
+| Livello trasporti | OpenRailwayMap (`tiles.openrailwaymap.org`) |
+| Livello bici | CyclOSM (`tile-cyclosm.openstreetmap.fr`) |
+| Ricerca | Photon (`photon.komoot.io`) |
+| Ricerca di riserva, autovelox | Nominatim (`nominatim.openstreetmap.org`), massimo una richiesta al secondo, con cache |
+| Percorsi auto | OSRM (`router.project-osrm.org`) |
+| Filtri pedaggi/autostrade, limiti di velocità | Valhalla FOSSGIS (`valhalla1.openstreetmap.de`) |
+| Percorsi a piedi e in bici | FOSSGIS (`routing.openstreetmap.de`) |
+| Mezzi pubblici | Transitous (`api.transitous.org`) |
+| Dettagli e orari dei luoghi | OSM API (`api.openstreetmap.org`) |
+| Foto | Wikimedia Commons (`commons.wikimedia.org`), Panoramax (`api.panoramax.xyz`) |
+| Informazioni | Wikipedia (`it.wikipedia.org`) |
+| Recensioni | Mangrove (`api.mangrove.reviews`) |
+| Altitudine e meteo | Open-Meteo (`api.open-meteo.com`) |
 
-Sono servizi demo senza garanzia di disponibilita'.
-
-## Struttura
-
-- `app/src/main/java/com/vicemaps/vicenav/` - codice Kotlin (mappa, routing, navigazione, ricerca, UI Compose)
-- `app/src/main/assets/themes/` - stili MapLibre giorno/notte
-- `app/src/test/` - unit test
-- `tools/` - script per generare gli stili mappa e `check_transit_coverage.py` per verificare la copertura Transitous nei capoluoghi di provincia
-- `screenshots/` - schermate dell'app e icone POI
+Sono servizi senza garanzia di disponibilità. Le tile passano da un proxy locale (`127.0.0.1`) che usa prima la cache su disco. La ricerca vocale e la voce usano i motori installati sul telefono.
 
 ## Limitazioni note
 
-- Solo italiano.
-- Offline solo per mappa e POI: il calcolo dei percorsi richiede la rete.
-- I filtri pedaggi/autostrade valgono solo per l'auto e per tratte fino a 1500 km (limite del server Valhalla pubblico).
-- Niente traffico in tempo reale o limite di velocita' strada.
-- I mezzi pubblici usano Transitous, senza tappe intermedie: treni e autobus a lunga percorrenza funzionano in tutta Italia, i mezzi urbani solo dove Transitous ha feed locali (copertura variabile tra citta').
-- Foto, info Wikipedia e recensioni dipendono dai dati aperti disponibili vicino al POI: molte attivita' non hanno foto o recensioni.
+- Niente traffico in tempo reale: non esiste una fonte gratuita e senza chiave. Il "percorso più veloce" confronta tempi stimati, non il traffico.
+- Autovelox: solo quelli restituiti da Nominatim, che è una parte di quelli presenti in OpenStreetMap. L'assenza di un avviso non significa che non ci siano controlli.
+- Limiti di velocità, orari, foto e recensioni dipendono dai dati aperti disponibili e possono mancare o essere vecchi.
+- Il percorso offline è approssimato: non conosce tutti i divieti di svolta e funziona solo dentro l'area scaricata.
+- Filtri pedaggi/autostrade solo in auto, fino a 1500 km.
+- Mezzi pubblici senza tappe intermedie; la copertura urbana varia da città a città.
+- Le informazioni Wikipedia sono in italiano anche con l'app in inglese.
+- Da Android 14 la guida simulata senza permesso di posizione non continua in background (regola di sistema).
+
+## Struttura
+
+- `app/src/main/java/com/vicemaps/vicenav/` - codice Kotlin (mappa, routing, navigazione, ricerca, offline, UI Compose)
+- `app/src/main/assets/themes/` - stili MapLibre giorno/notte
+- `app/src/test/` - unit test
+- `download-site/` - sito di download
+- `tools/` - script per gli stili mappa e per la copertura Transitous
+- `screenshots/` - schermate dell'app e icone POI

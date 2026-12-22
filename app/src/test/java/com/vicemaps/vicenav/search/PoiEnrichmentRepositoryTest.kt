@@ -226,6 +226,18 @@ class PoiEnrichmentRepositoryTest {
     }
 
     @Test
+    fun `names sharing only a generic word do not match`() {
+        assertFalse(PoiEnrichmentRepository.namesMatch("Ristorante La Pace", "Ristorante Il Cambio"))
+        assertFalse(PoiEnrichmentRepository.namesMatch("Chiesa di San Carlo", "Chiesa di San Giovanni"))
+        assertFalse(PoiEnrichmentRepository.namesMatch("Hotel", "Hotel Roma"))
+        assertTrue(PoiEnrichmentRepository.namesMatch("Hotel", "hotel"))
+        assertTrue(PoiEnrichmentRepository.namesMatch("La Pace", "Ristorante La Pace"))
+        assertTrue(PoiEnrichmentRepository.namesMatch("Teatro dell'Opera", "Teatro dell'Opera di Roma"))
+        val churches = listOf(WikiCandidate("Chiesa di San Giovanni", 40.0), WikiCandidate("Chiesa di San Carlo", 90.0))
+        assertEquals("Chiesa di San Carlo", repository.pickWikipediaTitle(churches, "Chiesa di San Carlo"))
+    }
+
+    @Test
     fun `merge keeps osm contact data and adds enrichment`() {
         val osm = PoiDetails(phone = "+39 055 1234567", openingHours = "Mo-Su 09:00-20:00")
         val extra = PoiDetails(

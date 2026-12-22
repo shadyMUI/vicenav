@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,7 +34,9 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -87,6 +94,20 @@ object HudStyle {
     val Shape = PanelShape
 }
 
+/** Smallest size of a tappable area (Android accessibility guidelines). */
+internal val MinTouchTarget = 48.dp
+
+/**
+ * Invisible space around a chip drawn [visualHeight] tall. Placed right after the click modifier and
+ * before the background, it keeps the tappable area at [MinTouchTarget] while the chip looks the
+ * same; the chip still grows with large fonts.
+ */
+internal fun Modifier.chipTouchTarget(visualHeight: Dp): Modifier =
+    padding(vertical = (MinTouchTarget - visualHeight).coerceAtLeast(0.dp) / 2).heightIn(min = visualHeight)
+
+/** Stops touches on empty parts of a panel from reaching the map and the controls underneath. */
+internal fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {}
+
 /**
  * Uppercase condensed label used for section headers, tabs and buttons.
  */
@@ -139,6 +160,8 @@ fun OutlinedHudText(
             text = text,
             color = HudInk,
             maxLines = 1,
+            // Decoration only: screen readers must find the text once, in the fill below.
+            modifier = Modifier.clearAndSetSemantics {},
             style = base.copy(drawStyle = Stroke(width = outlineWidth, join = StrokeJoin.Round)),
         )
         Text(text = text, color = color, maxLines = 1, style = base)
@@ -148,6 +171,7 @@ fun OutlinedHudText(
 /**
  * Compact segmented tab strip for settings dropdowns.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HudTabs(
     labels: List<String>,
@@ -156,11 +180,15 @@ fun HudTabs(
     modifier: Modifier = Modifier,
     descriptions: List<String> = labels,
 ) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    FlowRow(modifier = modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         labels.forEachIndexed { index, label ->
             val selected = index == selectedIndex
             Box(
                 modifier = Modifier
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(index) })
+                    .semantics { contentDescription = descriptions.getOrElse(index) { label } }
+                    .widthIn(min = MinTouchTarget)
+                    .chipTouchTarget(36.dp)
                     .clip(HudStyle.ChipShape)
                     .background(if (selected) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
                     .border(
@@ -168,8 +196,6 @@ fun HudTabs(
                         if (selected) HudStyle.SelectedFill else HudStyle.SubtleBorder,
                         HudStyle.ChipShape,
                     )
-                    .clickable(enabled = !selected, role = Role.Tab) { onSelect(index) }
-                    .semantics { contentDescription = descriptions.getOrElse(index) { label } }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -233,7 +259,7 @@ fun VoiceModeSwitch(
 }
 
 /**
- * 44 dp square recenter button. In Explore it stays dark (with dimmed icon while already following);
+ * 48 dp square recenter button. In Explore it stays dark (with dimmed icon while already following);
  * when detached from follow mode or in overview it highlights with a thin pink border.
  */
 @Composable
@@ -249,7 +275,7 @@ fun RecenterButton(
     val glyphColor = if (following) HudStyle.Muted else HudStyle.Text
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(MinTouchTarget)
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfacePanel)
             .border(borderWidth, borderColor, HudStyle.PanelShape)
@@ -297,6 +323,7 @@ fun HudPanel(
                     Modifier
                 },
             )
+            .blockTouches()
             .padding(contentPadding),
     ) {
         content()
@@ -313,7 +340,7 @@ fun HudMenuRow(
     modifier: Modifier = Modifier,
     value: String? = null,
     highlighted: Boolean = false,
-    minHeight: Dp = 46.dp,
+    minHeight: Dp = MinTouchTarget,
 ) {
     val bgColor = if (highlighted) HudStyle.Pink else HudStyle.SurfaceSecondary
     val textColor = if (highlighted) HudStyle.SelectedText else HudStyle.Text

@@ -1,6 +1,7 @@
 package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.map.PoiCatalog
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
 import kotlinx.coroutines.Dispatchers
@@ -49,18 +50,22 @@ class OsmDetailsRepository(
 
     /**
      * Reverse geocoding often lands on the nearest street; searching the POI name around its
-     * coordinates finds the actual venue first. Falls back to plain reverse geocoding.
+     * coordinates finds the actual venue first. Both answers must carry the POI's own name, and
+     * unnamed POIs ("Ristorante", "Parcheggio") are not matched at all: otherwise the card would
+     * show the phone and hours of the business next door.
      */
     private suspend fun findOsmMatch(location: GeoPoint, name: String?): PlaceSuggestion? {
-        if (!name.isNullOrBlank()) {
-            geocoder.search(name, near = location, limit = 5)
-                .filter { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
-                .minByOrNull { it.location.distanceTo(location) }
-                ?.let { return it }
-        }
-        return geocoder.reverse(location)
-            ?.takeIf { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
+        if (name.isNullOrBlank() || PoiCatalog.isGenericName(name)) return null
+        return pickMatch(geocoder.search(name, near = location, limit = 5), location, name)
+            ?: pickMatch(listOfNotNull(geocoder.reverse(location)), location, name)
     }
+
+    /** Nearest of [candidates] close to [location] whose title matches [name]. */
+    internal fun pickMatch(candidates: List<PlaceSuggestion>, location: GeoPoint, name: String): PlaceSuggestion? =
+        candidates
+            .filter { it.location.distanceTo(location) <= MAX_MATCH_DISTANCE_METERS }
+            .filter { PoiNameMatcher.score(name, it.title) >= MIN_MATCH_NAME_SCORE }
+            .minByOrNull { it.location.distanceTo(location) }
 
     private fun Map<String, String>.value(vararg keys: String): String? =
         keys.firstNotNullOfOrNull { key -> this[key]?.trim()?.takeIf { it.isNotEmpty() } }
@@ -108,6 +113,7 @@ class OsmDetailsRepository(
 
     private companion object {
         const val MAX_MATCH_DISTANCE_METERS = 75.0
+        const val MIN_MATCH_NAME_SCORE = 0.8
     }
 }
 

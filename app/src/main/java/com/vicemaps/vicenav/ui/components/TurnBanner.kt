@@ -29,6 +29,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,11 +70,13 @@ fun TurnByTurnBanner(
                 .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
                 .drawBehind {
                     drawRect(color = HudStyle.Pink, size = size.copy(width = 4.dp.toPx()))
-                },
+                }
+                .blockTouches(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {}
                     .padding(start = 12.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -205,6 +211,8 @@ private fun NextManeuverSubBanner(
             .clip(HudStyle.PanelShape)
             .background(HudStyle.SurfaceSubBanner)
             .border(1.dp, HudStyle.SubtleBorder, HudStyle.PanelShape)
+            .blockTouches()
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -235,7 +243,7 @@ private fun LaneGuidanceStrip(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier,
+        modifier = modifier.clearAndSetSemantics { contentDescription = laneGuidanceDescription(lanes) },
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -300,9 +308,11 @@ fun ManeuverIcon(
             Text(
                 text = step.roundaboutExit.toString(),
                 color = tint,
-                fontSize = (size.value * 0.36f).sp,
+                fontSize = with(LocalDensity.current) { (size * 0.36f).toSp() },
                 fontWeight = FontWeight.ExtraBold,
                 fontFamily = ViceSans,
+                // The instruction text already names the exit.
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }

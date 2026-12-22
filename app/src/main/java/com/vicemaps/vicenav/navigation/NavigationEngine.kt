@@ -5,6 +5,9 @@ import com.vicemaps.vicenav.core.model.VehicleState
 import com.vicemaps.vicenav.routing.model.LaneInfo
 import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -31,6 +34,8 @@ data class NavigationUpdate(
     val arrived: Boolean,
     val rerouteRequired: Boolean,
     val backOnRoute: Boolean,
+    /** Road being driven now ([currentStep] names the road after the maneuver), empty if unknown. */
+    val currentRoad: String = "",
 )
 
 /**
@@ -41,6 +46,10 @@ data class NavigationUpdate(
  * along-route distances and ETA, detects sustained off-route deviations (> 40 m for >= 3 s with
  * an 8 s cooldown), tracks passed intermediate stops ([passedWaypointCount]), and detects
  * destination arrival (<= 40 m on the final step).
+ *
+ * Where the route comes back on the same road (dead-end stop, U-turn) both legs are equally close:
+ * the direction of travel and the progress made so far pick the leg being driven. A jump to a
+ * distant part of the route needs two consistent fixes, and inaccurate fixes never move progress.
  */
 class NavigationEngine(
     initialRoute: RouteResult,
@@ -56,7 +65,16 @@ class NavigationEngine(
     private var metersPerDegLon: Double = METERS_PER_DEG
     private var totalLengthMeters: Double = 0.0
 
-    private var lastSegmentIndex: Int = 0
+    /** Last accepted projection; starts at the beginning of the route. */
+    private lateinit var lastProjection: SegmentProjection
+
+    /** Furthest progress of the current approach, used to choose between overlapping legs. */
+    private var referenceAlongMeters: Double = 0.0
+
+    /** The first reliable fix may start anywhere on the route (e.g. a faster route found 20 s ago). */
+    private var awaitingFirstFix: Boolean = true
+    private var pendingJumpAlongMeters: Double? = null
+
     private var currentStepIndex: Int = 0
     private var approachedCurrentManeuver: Boolean = false
     private var hasArrived: Boolean = false
@@ -126,7 +144,15 @@ class NavigationEngine(
             )
         }
 
-        lastSegmentIndex = 0
+        lastProjection = SegmentProjection(
+            segmentIndex = 0,
+            closestPoint = coords.first(),
+            alongMeters = 0.0,
+            offsetMeters = 0.0,
+        )
+        referenceAlongMeters = 0.0
+        awaitingFirstFix = true
+        pendingJumpAlongMeters = null
         currentStepIndex = if (effectiveSteps.size > 1 && effectiveSteps.first().maneuverType == "depart") {
             1
         } else {
@@ -144,11 +170,18 @@ class NavigationEngine(
     }
 
     fun onLocationUpdate(vehicle: VehicleState, nowMillis: Long): NavigationUpdate {
-        val projection = projectOntoRoute(vehicle.lat, vehicle.lon)
-        lastSegmentIndex = projection.segmentIndex
-
+        // Tunnel and network fixes keep the last good progress: no step advance, no arrival.
+        val reliable = vehicle.accuracy <= MAX_ACCURACY_METERS
+        val projection = if (reliable) projectOntoRoute(vehicle) else lastProjection
         val alongMeters = projection.alongMeters
-        advanceStepIfNeeded(projection.segmentIndex, alongMeters)
+        if (reliable) {
+            lastProjection = projection
+            // Small steps back are GPS noise; a clear one is the vehicle really going back.
+            if (alongMeters > referenceAlongMeters || alongMeters < referenceAlongMeters - BACKWARD_RESET_METERS) {
+                referenceAlongMeters = alongMeters
+            }
+            advanceStepIfNeeded(projection.segmentIndex, alongMeters)
+        }
 
         val step = effectiveSteps[currentStepIndex]
         val stepCoordIndex = step.geometryStartIndex.coerceIn(0, cumulativeMeters.lastIndex)
@@ -184,8 +217,8 @@ class NavigationEngine(
             projection.segmentIndex >= route.coordinates.lastIndex - 1 &&
             alongMeters >= totalLengthMeters - 1.0 &&
             closestEndMeters <= arrivalRadiusMeters * ARRIVAL_OVERSHOOT_FACTOR
-        if (!hasArrived && isOnLastStep && (
-                remainingMeters <= arrivalRadiusMeters ||
+        if (reliable && !hasArrived && isOnLastStep && (
+                (remainingMeters <= arrivalRadiusMeters && projection.offsetMeters <= offRouteThresholdMeters) ||
                     closestEndMeters <= arrivalRadiusMeters ||
                     passedEndOfRoute
                 )
@@ -199,8 +232,7 @@ class NavigationEngine(
         var backOnRoute = false
         val nearDestination = isOnLastStep && closestEndMeters <= ARRIVAL_NO_REROUTE_RADIUS_METERS
         if (!hasArrived && !nearDestination) {
-            val ignoreNoisy = vehicle.accuracy > MAX_ACCURACY_METERS
-            if (!ignoreNoisy) {
+            if (reliable) {
                 val threshold = max(offRouteThresholdMeters, vehicle.accuracy.toDouble() + ACCURACY_MARGIN_METERS)
                 if (projection.offsetMeters <= threshold) {
                     offRouteSinceMillis = null
@@ -244,7 +276,14 @@ class NavigationEngine(
             arrived = hasArrived,
             rerouteRequired = rerouteRequired,
             backOnRoute = backOnRoute,
+            currentRoad = currentRoadName(),
         )
+    }
+
+    /** Road entered at the previous maneuver; a stop's name is a place, not a road. */
+    private fun currentRoadName(): String {
+        val previous = effectiveSteps.getOrNull(currentStepIndex - 1) ?: return ""
+        return if (previous.maneuverType.lowercase(Locale.ROOT) in NON_ROAD_TYPES) "" else previous.displayRoad
     }
 
     private fun advanceStepIfNeeded(segmentIndex: Int, alongMeters: Double) {
@@ -306,37 +345,66 @@ class NavigationEngine(
         val offsetMeters: Double,
     )
 
-    private fun projectOntoRoute(lat: Double, lon: Double): SegmentProjection {
+    private fun projectOntoRoute(vehicle: VehicleState): SegmentProjection {
+        val heading = vehicle.bearing.toDouble().takeIf { vehicle.speedKmh > MIN_HEADING_SPEED_KMH }
+        val firstFix = awaitingFirstFix
+        awaitingFirstFix = false
+
         val lastSeg = route.coordinates.lastIndex - 1
-        val fromSeg = max(0, lastSegmentIndex - FORWARD_WINDOW_BEHIND_SEGMENTS)
-        val toSeg = findForwardWindowEnd(lastSegmentIndex, lastSeg)
+        val fromSeg = max(0, lastProjection.segmentIndex - FORWARD_WINDOW_BEHIND_SEGMENTS)
+        val toSeg = findForwardWindowEnd(lastProjection.segmentIndex, lastSeg)
 
-        val local = projectRange(lat, lon, fromSeg, toSeg)
-        if (local.offsetMeters <= LOCAL_MATCH_MAX_OFFSET_METERS) return local
+        val local = projectRange(vehicle.lat, vehicle.lon, fromSeg, toSeg, heading)
+        if (local.offsetMeters <= LOCAL_MATCH_MAX_OFFSET_METERS) {
+            pendingJumpAlongMeters = null
+            return local
+        }
 
-        val global = projectRange(lat, lon, 0, lastSeg)
-        return if (global.offsetMeters + 5.0 < local.offsetMeters) global else local
+        val global = projectRange(vehicle.lat, vehicle.lon, 0, lastSeg, heading)
+        val plausible = global.offsetMeters + 5.0 < local.offsetMeters &&
+            global.offsetMeters <= offRouteThresholdMeters &&
+            (heading == null || !isOppositeDirection(global.segmentIndex, heading, MAX_JUMP_HEADING_DIFF_DEG))
+        val previousJump = pendingJumpAlongMeters
+        pendingJumpAlongMeters = if (plausible) global.alongMeters else null
+        val confirmed = firstFix ||
+            (previousJump != null && abs(global.alongMeters - previousJump) <= JUMP_CONSISTENCY_METERS)
+        if (!plausible || !confirmed) return local // the off-route timer asks for a reroute if needed
+        pendingJumpAlongMeters = null
+        referenceAlongMeters = global.alongMeters
+        return global
     }
 
+    /** Last segment within [FORWARD_WINDOW_AHEAD_METERS] of the last position, at least the next one. */
     private fun findForwardWindowEnd(fromSeg: Int, lastSeg: Int): Int {
-        val startDist = cumulativeMeters[fromSeg.coerceIn(0, cumulativeMeters.lastIndex)]
+        val startDist = lastProjection.alongMeters
         var idx = fromSeg.coerceIn(0, lastSeg)
         while (idx < lastSeg && cumulativeMeters[idx + 1] - startDist < FORWARD_WINDOW_AHEAD_METERS) {
             idx++
         }
-        return min(lastSeg, max(idx, fromSeg + MIN_FORWARD_SEGMENTS))
+        return min(lastSeg, max(idx, fromSeg + 1))
     }
 
-    private fun projectRange(lat: Double, lon: Double, startSeg: Int, endSeg: Int): SegmentProjection {
+    /**
+     * Closest point of the route between two segments. When several passages of the route are
+     * equally close (within [TIE_METERS]), those driven the other way are dropped if [headingDeg]
+     * is known, then the one nearest to the progress so far wins; going back costs more.
+     */
+    private fun projectRange(
+        lat: Double,
+        lon: Double,
+        startSeg: Int,
+        endSeg: Int,
+        headingDeg: Double?,
+    ): SegmentProjection {
         val coords = route.coordinates
-        var bestDistSq = Double.MAX_VALUE
-        var bestSeg = startSeg
-        var bestPoint = coords[startSeg]
-        var bestAlong = cumulativeMeters[startSeg]
+        val count = endSeg - startSeg + 1
+        val offsets = DoubleArray(count)
+        val fractions = DoubleArray(count)
+        var bestOffset = Double.MAX_VALUE
 
-        for (i in startSeg..endSeg) {
-            val a = coords[i]
-            val b = coords[i + 1]
+        for (n in 0 until count) {
+            val a = coords[startSeg + n]
+            val b = coords[startSeg + n + 1]
             val abx = (b.lon - a.lon) * metersPerDegLon
             val aby = (b.lat - a.lat) * METERS_PER_DEG
             val apx = (lon - a.lon) * metersPerDegLon
@@ -345,20 +413,55 @@ class NavigationEngine(
             val t = if (lenSq > 0.0) ((apx * abx + apy * aby) / lenSq).coerceIn(0.0, 1.0) else 0.0
             val dx = apx - abx * t
             val dy = apy - aby * t
-            val distSq = dx * dx + dy * dy
-            if (distSq < bestDistSq) {
-                bestDistSq = distSq
-                bestSeg = i
-                bestPoint = GeoPoint(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t)
-                bestAlong = cumulativeMeters[i] + t * (cumulativeMeters[i + 1] - cumulativeMeters[i])
+            fractions[n] = t
+            offsets[n] = sqrt(dx * dx + dy * dy)
+            if (offsets[n] < bestOffset) bestOffset = offsets[n]
+        }
+
+        var chosen = -1
+        var chosenOpposite = true
+        var chosenCost = Double.MAX_VALUE
+        for (n in 0 until count) {
+            if (offsets[n] > bestOffset + TIE_METERS) continue
+            // One candidate per passage: the segment closer than both its neighbours.
+            if (n > 0 && offsets[n - 1] < offsets[n]) continue
+            if (n < count - 1 && offsets[n + 1] < offsets[n]) continue
+            val opposite = headingDeg != null &&
+                isOppositeDirection(startSeg + n, headingDeg, MAX_TIE_HEADING_DIFF_DEG)
+            if (opposite && !chosenOpposite) continue
+            val advance = alongAt(startSeg + n, fractions[n]) - referenceAlongMeters
+            val cost = if (advance >= -JITTER_METERS) abs(advance) else abs(advance) + BACKWARD_PENALTY_METERS
+            if ((chosenOpposite && !opposite) || cost < chosenCost) {
+                chosen = n
+                chosenOpposite = opposite
+                chosenCost = cost
             }
         }
+
+        val seg = startSeg + chosen.coerceAtLeast(0)
+        val t = fractions[seg - startSeg]
+        val a = coords[seg]
+        val b = coords[seg + 1]
         return SegmentProjection(
-            segmentIndex = bestSeg,
-            closestPoint = bestPoint,
-            alongMeters = bestAlong,
-            offsetMeters = sqrt(bestDistSq),
+            segmentIndex = seg,
+            closestPoint = GeoPoint(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t),
+            alongMeters = alongAt(seg, t),
+            offsetMeters = offsets[seg - startSeg],
         )
+    }
+
+    private fun alongAt(segmentIndex: Int, fraction: Double): Double =
+        cumulativeMeters[segmentIndex] +
+            fraction * (cumulativeMeters[segmentIndex + 1] - cumulativeMeters[segmentIndex])
+
+    private fun isOppositeDirection(segmentIndex: Int, headingDeg: Double, maxDiffDeg: Double): Boolean {
+        val a = route.coordinates[segmentIndex]
+        val b = route.coordinates[segmentIndex + 1]
+        val dx = (b.lon - a.lon) * metersPerDegLon
+        val dy = (b.lat - a.lat) * METERS_PER_DEG
+        if (dx == 0.0 && dy == 0.0) return false
+        val diff = abs(Math.toDegrees(atan2(dx, dy)) - headingDeg) % 360.0
+        return min(diff, 360.0 - diff) > maxDiffDeg
     }
 
     private fun buildRemainingCoordinates(projection: SegmentProjection): List<GeoPoint> {
@@ -427,7 +530,21 @@ class NavigationEngine(
         private const val MAX_ACCURACY_METERS = 65f
         private const val FORWARD_WINDOW_BEHIND_SEGMENTS = 3
         private const val FORWARD_WINDOW_AHEAD_METERS = 350.0
-        private const val MIN_FORWARD_SEGMENTS = 12
+
+        /** Passages of the route closer than this to the best one count as equally close. */
+        private const val TIE_METERS = 3.0
+        private const val JITTER_METERS = 15.0
+        private const val BACKWARD_PENALTY_METERS = 60.0
+        private const val BACKWARD_RESET_METERS = 60.0
+
+        /** Below this speed the GPS bearing is not trusted. */
+        private const val MIN_HEADING_SPEED_KMH = 10f
+        private const val MAX_TIE_HEADING_DIFF_DEG = 120.0
+        private const val MAX_JUMP_HEADING_DIFF_DEG = 90.0
+
+        /** Two fixes in a row must agree on where the vehicle rejoined the route. */
+        private const val JUMP_CONSISTENCY_METERS = 200.0
+        private val NON_ROAD_TYPES = setOf("waypoint", "arrive")
         private const val LOCAL_MATCH_MAX_OFFSET_METERS = 40.0
         private const val STEP_APPROACH_METERS = 18.0
         private const val STEP_PASS_MARGIN_METERS = 6.0

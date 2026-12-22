@@ -4,11 +4,19 @@ import com.vicemaps.vicenav.i18n.L10n
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import com.vicemaps.vicenav.ui.components.ResumeTripCard
+import com.vicemaps.vicenav.ui.components.RenamePlaceDialog
+import com.vicemaps.vicenav.ui.components.NoticeBanner
+import com.vicemaps.vicenav.trips.TripRecord
+import com.vicemaps.vicenav.offline.OfflineRegion
+import android.view.Gravity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -24,20 +32,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,8 +79,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -81,6 +96,7 @@ import com.vicemaps.vicenav.config.SavedPlace
 import com.vicemaps.vicenav.config.SavedPlaceKind
 import com.vicemaps.vicenav.config.ThemeMode
 import com.vicemaps.vicenav.config.VoiceGuidanceMode
+import com.vicemaps.vicenav.config.findFavorite
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.core.model.HudPalette
 import com.vicemaps.vicenav.map.MapController
@@ -91,13 +107,16 @@ import com.vicemaps.vicenav.search.QuickSearchCategory
 import com.vicemaps.vicenav.themes.ThemeRepository
 import com.vicemaps.vicenav.ui.components.ActiveSearchBar
 import com.vicemaps.vicenav.ui.components.ArrivedCard
+import com.vicemaps.vicenav.ui.components.BackAction
 import com.vicemaps.vicenav.ui.components.ExploreSearchBar
 import com.vicemaps.vicenav.i18n.AppLanguage
 import com.vicemaps.vicenav.ui.components.HudLabel
 import com.vicemaps.vicenav.ui.components.FasterRouteCard
 import com.vicemaps.vicenav.ui.components.HudToggleChip
+import com.vicemaps.vicenav.ui.components.NavigationEtaBarMinHeight
 import com.vicemaps.vicenav.ui.components.OfflineRouteTag
 import com.vicemaps.vicenav.ui.components.ParkingSuggestionChip
+import com.vicemaps.vicenav.ui.components.PermissionSettingsCard
 import com.vicemaps.vicenav.ui.components.SpeedCameraBadge
 import com.vicemaps.vicenav.ui.components.TripHistoryScreen
 import com.vicemaps.vicenav.ui.components.HudStyle
@@ -117,9 +136,12 @@ import com.vicemaps.vicenav.ui.components.SearchResultsDropdown
 import com.vicemaps.vicenav.ui.components.Speedometer
 import com.vicemaps.vicenav.ui.components.TripStatsLine
 import com.vicemaps.vicenav.ui.components.TurnByTurnBanner
+import com.vicemaps.vicenav.ui.components.backActionFor
 import com.vicemaps.vicenav.ui.components.formatArrivalClock
 import com.vicemaps.vicenav.ui.components.formatDistance
 import com.vicemaps.vicenav.ui.components.formatTravelTime
+import com.vicemaps.vicenav.ui.components.searchAreaThresholdMeters
+import com.vicemaps.vicenav.ui.components.speechLanguageTag
 import com.vicemaps.vicenav.ui.offline.OfflineMapsScreen
 import com.vicemaps.vicenav.ui.theme.LocalVicePalette
 import com.vicemaps.vicenav.ui.theme.ViceNavTheme
@@ -166,7 +188,10 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
     }
 
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
-    var pendingGpsSwitch by remember { mutableStateOf(false) }
+    var hasPrecise by remember { mutableStateOf(hasPreciseLocationPermission(context)) }
+    var pendingGpsSwitch by rememberSaveable { mutableStateOf(false) }
+    var pendingPreciseStart by rememberSaveable { mutableStateOf(false) }
+    var permissionPrompt by rememberSaveable { mutableStateOf<PermissionPrompt?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -175,11 +200,21 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             hasLocationPermission(context)
         hasPermission = granted
+        hasPrecise = hasPreciseLocationPermission(context)
         if (pendingGpsSwitch && granted) {
             viewModel.setMockMode(false)
         }
         pendingGpsSwitch = false
-        if (granted) promptEnableLocation()
+        if (pendingPreciseStart) {
+            pendingPreciseStart = false
+            if (hasPrecise) viewModel.startNavigation() else permissionPrompt = PermissionPrompt.PRECISE_LOCATION
+        }
+        if (granted) {
+            promptEnableLocation()
+        } else if (!canAskLocationAgain(context)) {
+            // The system may not show its dialog any more: offer the app settings instead.
+            permissionPrompt = PermissionPrompt.LOCATION
+        }
     }
 
     // Once per app launch, in GPS mode: if location is off, ask to turn it on.
@@ -204,8 +239,20 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
         viewModel.recenterCamera()
     }
 
-    LaunchedEffect(hasPermission) {
-        viewModel.setLocationPermission(hasPermission)
+    // Approximate positions are off by kilometres: guidance with the GPS needs the precise ones.
+    val startNavigationWithPreciseLocation: () -> Unit = {
+        if (!state.isMockMode && hasLocationPermission(context) && !hasPreciseLocationPermission(context)) {
+            pendingPreciseStart = true
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+        } else {
+            viewModel.startNavigation()
+        }
+    }
+
+    LaunchedEffect(hasPermission, hasPrecise) {
+        viewModel.setLocationPermission(hasPermission, hasPrecise)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -213,7 +260,16 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.onHostStarted()
                 Lifecycle.Event.ON_STOP -> viewModel.onHostStopped()
-                Lifecycle.Event.ON_RESUME -> hasPermission = hasLocationPermission(context)
+                Lifecycle.Event.ON_RESUME -> {
+                    hasPermission = hasLocationPermission(context)
+                    hasPrecise = hasPreciseLocationPermission(context)
+                    // Back from the app settings with the permission granted: finish the switch to GPS.
+                    if (hasPermission && pendingGpsSwitch) {
+                        pendingGpsSwitch = false
+                        viewModel.setLocationPermission(hasPermission, hasPrecise)
+                        viewModel.setMockMode(false)
+                    }
+                }
                 else -> Unit
             }
         }
@@ -229,7 +285,7 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
     val requestGps: () -> Unit = {
         if (hasLocationPermission(context)) {
             hasPermission = true
-            viewModel.setLocationPermission(true)
+            viewModel.setLocationPermission(true, hasPreciseLocationPermission(context))
             viewModel.setMockMode(false)
         } else {
             pendingGpsSwitch = true
@@ -274,7 +330,7 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onSetSearchResultsOnMap = viewModel::setSearchResultsOnMap,
                 onSelectRecent = viewModel::selectRecentDestination,
                 onRemoveRecent = viewModel::removeRecentDestination,
-                onStartNavigation = viewModel::startNavigation,
+                onStartNavigation = startNavigationWithPreciseLocation,
                 onRetryRouting = viewModel::retryRouting,
                 onExitNavigation = viewModel::exitNavigation,
                 onSelectRouteOption = viewModel::selectRouteOption,
@@ -306,10 +362,59 @@ fun DriveRoute(viewModel: DriveViewModel = viewModel()) {
                 onClearTripHistory = viewModel::clearTripHistory,
                 onToggleBuildings3d = viewModel::setBuildings3d,
                 onSelectLanguage = viewModel::setLanguage,
+                onSelectVoiceVolume = viewModel::setVoiceVolume,
+                onClearSearchHistory = viewModel::clearSearchHistory,
+                onRetrySearch = viewModel::retrySearch,
+                onRenameSavedPlace = viewModel::renameSavedPlace,
+                onResumeTrip = viewModel::resumeTrip,
+                onDismissResumeTrip = viewModel::dismissResumableTrip,
+                onDeleteTrip = viewModel::deleteTrip,
+                onNavigateToTrip = viewModel::navigateToTrip,
+                onResumeOfflineRegion = viewModel::resumeOfflineRegion,
+                onCancelOfflineDownload = viewModel::cancelOfflineDownload,
+                onClearOfflineCache = viewModel::clearOfflineCache,
+                onCameraSwitchFinished = viewModel::onCameraSwitchFinished,
             ),
         )
+        permissionPrompt?.let { prompt ->
+            BackHandler { permissionPrompt = null }
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { permissionPrompt = null },
+                        ),
+                )
+                PermissionSettingsCard(
+                    message = when (prompt) {
+                        PermissionPrompt.LOCATION ->
+                            L10n.t("Per usare il GPS consenti la posizione nelle impostazioni dell'app.")
+                        PermissionPrompt.PRECISE_LOCATION ->
+                            L10n.t("Per la navigazione serve la posizione precisa. Attivala nelle impostazioni dell'app.")
+                    },
+                    onOpenSettings = {
+                        permissionPrompt = null
+                        // Completed on return, if the permission was granted there.
+                        if (prompt == PermissionPrompt.LOCATION) pendingGpsSwitch = true
+                        openAppSettings(context)
+                    },
+                    onDismiss = { permissionPrompt = null },
+                    modifier = Modifier
+                        .safeDrawingPadding()
+                        .padding(horizontal = 24.dp)
+                        .widthIn(max = 420.dp),
+                )
+            }
+        }
     }
 }
+
+/** Reason why the user is sent to the app settings. */
+private enum class PermissionPrompt { LOCATION, PRECISE_LOCATION }
 
 class DriveActions(
     val onRecenter: () -> Unit,
@@ -352,7 +457,7 @@ class DriveActions(
     val onToggleSavePoi: (PoiSelection) -> Unit,
     val onSelectSavedPlace: (SavedPlace) -> Unit,
     val onPickHomeOrWork: (SavedPlaceKind) -> Unit,
-    val onRemoveSavedPlace: (String) -> Unit,
+    val onRemoveSavedPlace: (SavedPlace) -> Unit,
     val onOpenOfflineMaps: () -> Unit,
     val onCloseOfflineMaps: () -> Unit,
     val onOfflineRadiusChange: (Float) -> Unit,
@@ -370,6 +475,18 @@ class DriveActions(
     val onClearTripHistory: () -> Unit = {},
     val onToggleBuildings3d: (Boolean) -> Unit = {},
     val onSelectLanguage: (AppLanguage) -> Unit = {},
+    val onSelectVoiceVolume: (Float) -> Unit = {},
+    val onClearSearchHistory: () -> Unit = {},
+    val onRetrySearch: () -> Unit = {},
+    val onRenameSavedPlace: (SavedPlace, String) -> Unit = { _, _ -> },
+    val onResumeTrip: () -> Unit = {},
+    val onDismissResumeTrip: () -> Unit = {},
+    val onDeleteTrip: (String) -> Unit = {},
+    val onNavigateToTrip: (TripRecord) -> Unit = {},
+    val onResumeOfflineRegion: (OfflineRegion) -> Unit = {},
+    val onCancelOfflineDownload: () -> Unit = {},
+    val onClearOfflineCache: () -> Unit = {},
+    val onCameraSwitchFinished: (Int) -> Unit = {},
 )
 
 /**
@@ -392,6 +509,8 @@ fun DriveScreen(
 
     var settingsOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
+    var poiCardHeightPx by remember { mutableIntStateOf(0) }
+    var bottomCardHeightPx by remember { mutableIntStateOf(0) }
 
     val nav = state.navigation
     val view = LocalView.current
@@ -414,31 +533,29 @@ fun DriveScreen(
         }
     }
 
-    BackHandler(
-        enabled = state.offline != null ||
-            state.tripHistoryOpen ||
-            settingsOpen ||
-            layersOpen ||
-            nav is NavigationUiState.Searching ||
-            nav is NavigationUiState.RoutePreview ||
-            nav is NavigationUiState.Arrived ||
-            (nav is NavigationUiState.Explore && state.selectedPoi != null),
-    ) {
-        when {
-            state.offline != null -> actions.onCloseOfflineMaps()
-            state.tripHistoryOpen -> actions.onCloseTripHistory()
-            settingsOpen -> settingsOpen = false
-            layersOpen -> layersOpen = false
-            nav is NavigationUiState.Searching && nav.showResultsOnMap && state.selectedPoi != null ->
-                actions.onPoiCleared()
-            nav is NavigationUiState.Searching -> {
+    val backAction = backActionFor(
+        nav = nav,
+        offlineMapsOpen = state.offline != null,
+        tripHistoryOpen = state.tripHistoryOpen,
+        settingsOpen = settingsOpen,
+        layersOpen = layersOpen,
+        poiSelected = state.selectedPoi != null,
+    )
+    BackHandler(enabled = backAction != null) {
+        when (backAction) {
+            BackAction.CLOSE_OFFLINE_MAPS -> actions.onCloseOfflineMaps()
+            BackAction.CLOSE_TRIP_HISTORY -> actions.onCloseTripHistory()
+            BackAction.CLOSE_SETTINGS -> settingsOpen = false
+            BackAction.CLOSE_LAYERS -> layersOpen = false
+            BackAction.CLOSE_POI_CARD -> actions.onPoiCleared()
+            BackAction.CLOSE_SEARCH -> {
                 focusManager.clearFocus()
                 actions.onCloseSearch()
             }
-            nav is NavigationUiState.RoutePreview || nav is NavigationUiState.Arrived ->
-                actions.onExitNavigation()
-            nav is NavigationUiState.Explore && state.selectedPoi != null ->
-                actions.onPoiCleared()
+            BackAction.EXIT_NAVIGATION -> actions.onExitNavigation()
+            BackAction.LEAVE_OVERVIEW -> actions.onToggleOverview()
+            BackAction.MOVE_TO_BACKGROUND -> (view.context as? Activity)?.moveTaskToBack(true)
+            null -> Unit
         }
     }
 
@@ -453,9 +570,21 @@ fun DriveScreen(
         else -> statusBarTop + 120.dp
     }
     val safeBottom = when (nav) {
-        is NavigationUiState.RoutePreview -> if (isLandscape) navBarBottom + 24.dp else navBarBottom + 290.dp
+        is NavigationUiState.RoutePreview -> if (isLandscape) {
+            navBarBottom + 24.dp
+        } else {
+            // The card height depends on stops, options, weather and font size.
+            val card = with(density) { bottomCardHeightPx.toDp() } + 24.dp
+            val room = configuration.screenHeightDp.dp - safeTop - 140.dp
+            navBarBottom + minOf(card, room).coerceAtLeast(200.dp)
+        }
         is NavigationUiState.Navigating -> if (isLandscape) navBarBottom + 24.dp else navBarBottom + 104.dp
-        else -> navBarBottom + 90.dp
+        else -> {
+            // An open place card covers the bottom: keep the place above it, as far as the screen allows.
+            val card = if (state.selectedPoi != null) with(density) { poiCardHeightPx.toDp() } + 24.dp else 0.dp
+            val room = configuration.screenHeightDp.dp - safeTop - 188.dp
+            navBarBottom + minOf(card, room).coerceAtLeast(90.dp)
+        }
     }
     val safeLeft = if (isLandscape && (nav is NavigationUiState.Navigating || nav is NavigationUiState.RoutePreview)) {
         360.dp
@@ -466,18 +595,31 @@ fun DriveScreen(
 
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
 
+    // Outlives the map, which leaves the screen while the offline maps are open.
+    val handledMapRequests = remember {
+        HandledRequests(
+            cameraSwitch = state.cameraSwitch?.seq ?: 0,
+            northReset = state.northResetSeq,
+            overview = state.overviewSeq,
+            poiFocus = state.poiFocusSeq,
+            searchFrame = state.searchResultsFrameSeq,
+        )
+    }
+
     Box(modifier = modifier.fillMaxSize().background(palette.background)) {
         val offlineState = state.offline
         if (offlineState != null) {
             OfflineMapsScreen(
                 theme = state.theme,
                 offline = offlineState,
-                initialCenter = state.vehicle?.let { GeoPoint(it.lat, it.lon) }
-                    ?: mapController.camera.value.let { GeoPoint(it.lat, it.lon) },
+                initialCenter = remember(mapController) { currentCenter(state, mapController) },
                 onClose = actions.onCloseOfflineMaps,
                 onRadiusChange = actions.onOfflineRadiusChange,
                 onDownload = actions.onDownloadOfflineArea,
                 onDeleteRegion = actions.onDeleteOfflineRegion,
+                onResumeRegion = actions.onResumeOfflineRegion,
+                onCancelDownload = actions.onCancelOfflineDownload,
+                onClearCache = actions.onClearOfflineCache,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -523,6 +665,29 @@ fun DriveScreen(
             safeBottom = safeBottom,
             safeLeft = safeLeft,
             safeRight = safeRight,
+            onCameraSwitchFinished = actions.onCameraSwitchFinished,
+            handled = handledMapRequests,
+            previewActive = nav is NavigationUiState.RoutePreview,
+            vehicleBottomInset = if (nav is NavigationUiState.Arrived) {
+                navBarBottom + with(density) { bottomCardHeightPx.toDp() } + 12.dp
+            } else {
+                0.dp
+            },
+            routeOverviewActive = (nav as? NavigationUiState.RoutePreview)?.isOverviewMode == true ||
+                (nav as? NavigationUiState.Navigating)?.isOverviewMode == true,
+            // Between the speedometer and the recenter button, above the bar or card at the bottom.
+            attributionGravity = if (nav is NavigationUiState.Explore || nav is NavigationUiState.Searching || isLandscape) {
+                Gravity.BOTTOM or Gravity.END
+            } else {
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            },
+            attributionBottom = when {
+                isLandscape -> null
+                nav is NavigationUiState.Navigating -> navBarBottom + 96.dp
+                nav is NavigationUiState.RoutePreview || nav is NavigationUiState.Arrived ->
+                    navBarBottom + with(density) { bottomCardHeightPx.toDp() } + 20.dp
+                else -> null
+            },
         )
 
         // Subtle vertical gradient in top 72 dp (only in EXPLORE) for Android status bar legibility.
@@ -571,24 +736,29 @@ fun DriveScreen(
             }
 
             when (nav) {
-                is NavigationUiState.Explore -> ExploreOverlay(
-                    state = state,
-                    mapController = mapController,
-                    actions = actions,
-                    settingsOpen = settingsOpen,
-                    layersOpen = layersOpen,
-                    isLandscape = isLandscape,
-                    horizontalInsets = horizontalInsets,
-                    onToggleSettings = {
-                        layersOpen = false
-                        settingsOpen = !settingsOpen
-                    },
-                    onToggleLayers = {
-                        settingsOpen = false
-                        layersOpen = !layersOpen
-                    },
-                    onCloseLayers = { layersOpen = false },
-                )
+                // Not composed under the full-screen history, so screen readers cannot reach it.
+                is NavigationUiState.Explore -> if (!state.tripHistoryOpen) {
+                    ExploreOverlay(
+                        state = state,
+                        mapController = mapController,
+                        actions = actions,
+                        settingsOpen = settingsOpen,
+                        layersOpen = layersOpen,
+                        isLandscape = isLandscape,
+                        horizontalInsets = horizontalInsets,
+                        onToggleSettings = {
+                            layersOpen = false
+                            settingsOpen = !settingsOpen
+                        },
+                        onToggleLayers = {
+                            settingsOpen = false
+                            layersOpen = !layersOpen
+                        },
+                        onCloseLayers = { layersOpen = false },
+                        poiCardHeightPx = poiCardHeightPx,
+                        onPoiCardHeight = { poiCardHeightPx = it },
+                    )
+                }
                 is NavigationUiState.Searching -> SearchingOverlay(
                     state = state,
                     searching = nav,
@@ -596,6 +766,7 @@ fun DriveScreen(
                     onSearchThisArea = actions.onSearchThisArea,
                     onSelectCategorySuggestion = actions.onSelectCategorySuggestion,
                     onToggleOpenNow = actions.onToggleOpenNow,
+                    actions = actions,
                     recents = state.recentDestinations,
                     savedPlaces = state.savedPlaces,
                     isLandscape = isLandscape,
@@ -635,6 +806,8 @@ fun DriveScreen(
                     onPoiDirections = actions.onPoiDirections,
                     onPoiCleared = actions.onPoiCleared,
                     onToggleSavePoi = actions.onToggleSavePoi,
+                    poiCardHeightPx = poiCardHeightPx,
+                    onPoiCardHeight = { poiCardHeightPx = it },
                 )
                 is NavigationUiState.RoutePreview -> RoutePreviewOverlay(
                     preview = nav,
@@ -652,6 +825,7 @@ fun DriveScreen(
                     avoidMotorways = state.avoidMotorways,
                     onToggleAvoidTolls = actions.onToggleAvoidTolls,
                     onToggleAvoidMotorways = actions.onToggleAvoidMotorways,
+                    onCardHeight = { bottomCardHeightPx = it },
                 )
                 is NavigationUiState.Navigating -> NavigatingOverlay(
                     state = state,
@@ -669,6 +843,7 @@ fun DriveScreen(
                     horizontalInsets = horizontalInsets,
                     onResetNorth = actions.onResetNorth,
                     onFinish = actions.onExitNavigation,
+                    onCardHeight = { bottomCardHeightPx = it },
                 )
             }
         }
@@ -687,6 +862,18 @@ fun DriveScreen(
                 trips = state.trips,
                 onClose = actions.onCloseTripHistory,
                 onClear = actions.onClearTripHistory,
+                onDelete = actions.onDeleteTrip,
+                onNavigate = actions.onNavigateToTrip,
+            )
+        }
+        state.notice?.let { text ->
+            NoticeBanner(
+                text = text,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .windowInsetsPadding(horizontalInsets)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp),
             )
         }
     }
@@ -704,11 +891,13 @@ private fun ExploreOverlay(
     onToggleSettings: () -> Unit,
     onToggleLayers: () -> Unit,
     onCloseLayers: () -> Unit,
+    poiCardHeightPx: Int,
+    onPoiCardHeight: (Int) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         val selectedPoi = state.selectedPoi
+        val resumable = state.resumableTrip.takeIf { !settingsOpen }
         val liftForPoiCard = selectedPoi != null && !isLandscape
-        var poiCardHeightPx by remember { mutableIntStateOf(0) }
         val density = LocalDensity.current
         val poiCardLift = if (selectedPoi != null) {
             with(density) { poiCardHeightPx.toDp() } + 22.dp
@@ -753,12 +942,14 @@ private fun ExploreOverlay(
                     },
                     language = state.language,
                     onSelectLanguage = actions.onSelectLanguage,
+                    voiceVolume = state.voiceVolume,
+                    onSelectVoiceVolume = actions.onSelectVoiceVolume,
                     modifier = Modifier
                         .align(Alignment.End)
                         .padding(top = 6.dp, end = 12.dp),
                 )
             } else {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 QuickCategoryRow(onSelectCategory = actions.onSelectCategory)
             }
         }
@@ -799,7 +990,7 @@ private fun ExploreOverlay(
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .windowInsetsPadding(horizontalInsets)
-                .padding(end = 12.dp, bottom = if (liftForPoiCard) poiCardLift else 88.dp),
+                .padding(end = 12.dp, bottom = if (liftForPoiCard) poiCardLift else if (resumable != null) 124.dp else 88.dp),
         )
 
         // Bottom-left: Speedometer stacked 10 dp above upright North compass (52 dp from safe bottom).
@@ -808,7 +999,7 @@ private fun ExploreOverlay(
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
                 .windowInsetsPadding(horizontalInsets)
-                .padding(start = 16.dp, bottom = if (liftForPoiCard) poiCardLift else 52.dp),
+                .padding(start = 16.dp, bottom = if (liftForPoiCard) poiCardLift else if (resumable != null) 124.dp else 52.dp),
             horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -825,16 +1016,24 @@ private fun ExploreOverlay(
                     .navigationBarsPadding()
                     .padding(bottom = 12.dp),
             )
+            if (resumable != null) {
+                ResumeTripCard(
+                    trip = resumable,
+                    onResume = actions.onResumeTrip,
+                    onDismiss = actions.onDismissResumeTrip,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .windowInsetsPadding(horizontalInsets)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 40.dp)
+                        .widthIn(max = 520.dp),
+                )
+            }
         } else {
             val distance = state.vehicle?.let { vehicle ->
                 GeoPoint(vehicle.lat, vehicle.lon).distanceTo(selectedPoi.location)
             }
-            val isSaved = state.savedPlaces.any { saved ->
-                saved.kind == SavedPlaceKind.FAVORITE && (
-                    (selectedPoi.osmRef != null && saved.id == selectedPoi.osmRef) ||
-                        saved.location.distanceTo(selectedPoi.location) <= 25.0
-                    )
-            }
+            val isSaved = state.savedPlaces.findFavorite(selectedPoi.osmRef, selectedPoi.name, selectedPoi.location) != null
             PoiCard(
                 poi = selectedPoi,
                 distanceMeters = distance,
@@ -849,7 +1048,7 @@ private fun ExploreOverlay(
                     .windowInsetsPadding(horizontalInsets)
                     .padding(horizontal = 12.dp, vertical = 12.dp)
                     .widthIn(max = if (isLandscape) 420.dp else 520.dp)
-                    .onSizeChanged { poiCardHeightPx = it.height },
+                    .onSizeChanged { onPoiCardHeight(it.height) },
                 maxHeight = if (isLandscape) 220.dp else 450.dp,
             )
         }
@@ -864,6 +1063,7 @@ private fun SearchingOverlay(
     onSearchThisArea: () -> Unit,
     onSelectCategorySuggestion: (String) -> Unit,
     onToggleOpenNow: () -> Unit,
+    actions: DriveActions,
     recents: List<RecentDestination>,
     savedPlaces: List<SavedPlace>,
     isLandscape: Boolean,
@@ -878,17 +1078,27 @@ private fun SearchingOverlay(
     onRemoveRecent: (String) -> Unit,
     onSelectSavedPlace: (SavedPlace) -> Unit,
     onPickHomeOrWork: (SavedPlaceKind) -> Unit,
-    onRemoveSavedPlace: (String) -> Unit,
+    onRemoveSavedPlace: (SavedPlace) -> Unit,
     onSelectAlongRouteCategory: (QuickSearchCategory) -> Unit,
     onToggleSort: () -> Unit,
     onRecenter: () -> Unit,
     onPoiDirections: () -> Unit,
     onPoiCleared: () -> Unit,
     onToggleSavePoi: (PoiSelection) -> Unit,
+    poiCardHeightPx: Int,
+    onPoiCardHeight: (Int) -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    var renaming by remember { mutableStateOf<SavedPlace?>(null) }
+    renaming?.let { place ->
+        RenamePlaceDialog(
+            place = place,
+            onConfirm = { name -> actions.onRenameSavedPlace(place, name) },
+            onDismiss = { renaming = null },
+        )
+    }
     LaunchedEffect(searching.showResultsOnMap) {
         if (searching.showResultsOnMap) {
             focusManager.clearFocus()
@@ -906,10 +1116,12 @@ private fun SearchingOverlay(
     val startVoiceInput: () -> Unit = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "it-IT")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PROMPT, L10n.t("Cerca destinazione"))
         }
-        runCatching { voiceLauncher.launch(intent) }
+        runCatching { voiceLauncher.launch(intent) }.onFailure {
+            Toast.makeText(context, L10n.t("Riconoscimento vocale non disponibile su questo telefono"), Toast.LENGTH_SHORT).show()
+        }
         Unit
     }
     val placeholder = when {
@@ -921,7 +1133,6 @@ private fun SearchingOverlay(
     }
     if (searching.showResultsOnMap) {
         val selectedPoi = state.selectedPoi
-        var poiCardHeightPx by remember { mutableIntStateOf(0) }
         val density = LocalDensity.current
         val poiCardLift = if (selectedPoi != null && !isLandscape) {
             with(density) { poiCardHeightPx.toDp() } + 22.dp
@@ -951,13 +1162,13 @@ private fun SearchingOverlay(
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(
                         modifier = Modifier
-                            .clip(com.vicemaps.vicenav.ui.components.HudStyle.PanelShape)
-                            .background(com.vicemaps.vicenav.ui.components.HudStyle.SurfacePanel)
+                            .clip(HudStyle.PanelShape)
+                            .background(HudStyle.SurfacePanel)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         HudLabel(
                             text = searching.errorMessage ?: L10n.t("Nessun risultato trovato"),
-                            color = com.vicemaps.vicenav.ui.components.HudStyle.Muted,
+                            color = HudStyle.Muted,
                             fontSize = 11.sp,
                         )
                     }
@@ -973,7 +1184,6 @@ private fun SearchingOverlay(
                     }
                 }
                 if (searching.suggestions.size > 1 && !searching.parkingForDestination) {
-                    Spacer(modifier = Modifier.height(8.dp))
                     HudToggleChip(label = L10n.t("Aperto ora"), selected = searching.openNowOnly, onClick = onToggleOpenNow)
                 }
                 if (showSearchArea && !searching.isLoading && !searching.addStopDuringNavigation) {
@@ -981,15 +1191,17 @@ private fun SearchingOverlay(
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
-                            .clip(com.vicemaps.vicenav.ui.components.HudStyle.ChipShape)
-                            .background(com.vicemaps.vicenav.ui.components.HudStyle.SurfacePanel)
-                            .border(1.dp, com.vicemaps.vicenav.ui.components.HudStyle.Pink, com.vicemaps.vicenav.ui.components.HudStyle.ChipShape)
+                            .clip(HudStyle.ChipShape)
+                            .background(HudStyle.SurfacePanel)
+                            .border(1.dp, HudStyle.Pink, HudStyle.ChipShape)
                             .clickable(role = Role.Button, onClick = onSearchThisArea)
+                            .heightIn(min = 48.dp)
                             .padding(horizontal = 16.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         HudLabel(
                             text = L10n.t("CERCA IN QUESTA ZONA"),
-                            color = com.vicemaps.vicenav.ui.components.HudStyle.Text,
+                            color = HudStyle.Text,
                             fontSize = 12.sp,
                         )
                     }
@@ -1012,12 +1224,7 @@ private fun SearchingOverlay(
                 val distance = state.vehicle?.let { vehicle ->
                     GeoPoint(vehicle.lat, vehicle.lon).distanceTo(selectedPoi.location)
                 }
-                val isSaved = savedPlaces.any { saved ->
-                    saved.kind == SavedPlaceKind.FAVORITE && (
-                        (selectedPoi.osmRef != null && saved.id == selectedPoi.osmRef) ||
-                            saved.location.distanceTo(selectedPoi.location) <= 25.0
-                        )
-                }
+                val isSaved = savedPlaces.findFavorite(selectedPoi.osmRef, selectedPoi.name, selectedPoi.location) != null
                 PoiCard(
                     poi = selectedPoi,
                     distanceMeters = distance,
@@ -1032,7 +1239,7 @@ private fun SearchingOverlay(
                         .windowInsetsPadding(horizontalInsets)
                         .padding(horizontal = 12.dp, vertical = 12.dp)
                         .widthIn(max = if (isLandscape) 420.dp else 520.dp)
-                        .onSizeChanged { poiCardHeightPx = it.height },
+                        .onSizeChanged { onPoiCardHeight(it.height) },
                     maxHeight = if (isLandscape) 220.dp else 450.dp,
                 )
             } else if (searching.suggestions.isNotEmpty()) {
@@ -1045,7 +1252,7 @@ private fun SearchingOverlay(
                         .clip(HudStyle.PanelShape)
                         .background(HudStyle.SurfacePanel)
                         .border(1.dp, HudStyle.Pink, HudStyle.PanelShape)
-                        .clickable(onClick = { onSetSearchResultsOnMap(false) })
+                        .clickable(role = Role.Button, onClick = { onSetSearchResultsOnMap(false) })
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 ) {
                     HudLabel(
@@ -1092,6 +1299,15 @@ private fun SearchingOverlay(
                 onToggleSort = onToggleSort,
                 onSelectCategorySuggestion = onSelectCategorySuggestion,
                 onToggleOpenNow = onToggleOpenNow,
+                recentSearches = state.recentSearches,
+                onSelectRecentSearch = { text ->
+                    focusManager.clearFocus()
+                    onQueryChange(text)
+                    onSubmitSearch()
+                },
+                onClearHistory = actions.onClearSearchHistory,
+                onRenameSavedPlace = { renaming = it },
+                onRetry = actions.onRetrySearch,
                 onShowOnMap = if (searching.suggestions.size > 1 && searching.savedPlacePickerKind == null) {
                     { onSetSearchResultsOnMap(true) }
                 } else {
@@ -1119,6 +1335,7 @@ private fun RoutePreviewOverlay(
     avoidMotorways: Boolean,
     onToggleAvoidTolls: () -> Unit,
     onToggleAvoidMotorways: () -> Unit,
+    onCardHeight: (Int) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         MapBackButton(
@@ -1147,10 +1364,12 @@ private fun RoutePreviewOverlay(
             onToggleAvoidMotorways = onToggleAvoidMotorways,
             modifier = Modifier
                 .align(if (isLandscape) Alignment.BottomStart else Alignment.BottomCenter)
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .windowInsetsPadding(horizontalInsets)
                 .padding(horizontal = 12.dp, vertical = 12.dp)
-                .widthIn(max = if (isLandscape) 340.dp else 520.dp),
+                .widthIn(max = if (isLandscape) 340.dp else 520.dp)
+                .onSizeChanged { onCardHeight(it.height) },
         )
     }
 }
@@ -1183,31 +1402,51 @@ private fun NavigatingOverlay(
     Box(modifier = Modifier.fillMaxSize()) {
         if (isLandscape) {
             // LANDSCAPE DASHBOARD MODE:
-            // Left column (<= 340 dp): Turn banner top-left + ETA bar bottom-left.
+            // Left column (<= 340 dp): Turn banner on top + ETA bar at the bottom. Alerts go beside
+            // it, or under the banner on narrow phones; the upper part scrolls when it is too tall
+            // so that nothing ends up under the ETA bar.
+            val alertsBeside = LocalConfiguration.current.screenWidthDp >= LANDSCAPE_SIDE_ALERTS_MIN_WIDTH_DP
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
+                    .fillMaxHeight()
                     .statusBarsPadding()
-                    .windowInsetsPadding(horizontalInsets)
-                    .padding(start = 12.dp, top = 10.dp)
-                    .widthIn(max = 340.dp),
-            ) {
-                TurnByTurnBanner(navigating = navigating)
-                NavigationAlerts(navigating = navigating, actions = actions)
-            }
-            NavigationEtaBar(
-                remainingDistanceMeters = navigating.remainingDistanceMeters,
-                remainingDurationSeconds = navigating.remainingDurationSeconds,
-                arrivalEpochMillis = navigating.route.arrivalEpochMillis,
-                onExit = actions.onExitNavigation,
-                onShare = shareTrip,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
                     .navigationBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
-                    .padding(start = 12.dp, bottom = 10.dp)
+                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp)
                     .widthIn(max = 340.dp),
-            )
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(bottom = 10.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    TurnByTurnBanner(navigating = navigating)
+                    if (!alertsBeside) NavigationAlerts(navigating = navigating, gpsSignalLost = state.gpsSignalLost, actions = actions)
+                }
+                NavigationEtaBar(
+                    remainingDistanceMeters = navigating.remainingDistanceMeters,
+                    remainingDurationSeconds = navigating.remainingDurationSeconds,
+                    arrivalEpochMillis = navigating.route.arrivalEpochMillis,
+                    onExit = actions.onExitNavigation,
+                    onShare = shareTrip,
+                )
+            }
+            if (alertsBeside) {
+                // Between the 340 dp left column and the right action buttons.
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .windowInsetsPadding(horizontalInsets)
+                        .padding(start = 362.dp, end = 70.dp)
+                        .widthIn(max = 340.dp),
+                ) {
+                    NavigationAlerts(navigating = navigating, gpsSignalLost = state.gpsSignalLost, actions = actions)
+                }
+            }
 
             // Right column: TTS + Overview + Search along route top-right.
             NavigationRightActions(
@@ -1248,6 +1487,10 @@ private fun NavigatingOverlay(
             }
         } else {
             // PORTRAIT MODE:
+            // The ETA bar grows with large fonts: the controls above it follow its measured height.
+            var etaBarHeightPx by remember { mutableIntStateOf(0) }
+            val aboveEtaBar = with(LocalDensity.current) { etaBarHeightPx.toDp() }
+                .coerceAtLeast(NavigationEtaBarMinHeight) + 22.dp
             // Top: Turn banner (+ optional "Poi:" sub-banner) + Right action column underneath.
             Column(
                 modifier = Modifier
@@ -1260,7 +1503,7 @@ private fun NavigatingOverlay(
                 TurnByTurnBanner(navigating = navigating)
                 Row(verticalAlignment = Alignment.Top) {
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        NavigationAlerts(navigating = navigating, actions = actions)
+                        NavigationAlerts(navigating = navigating, gpsSignalLost = state.gpsSignalLost, actions = actions)
                     }
                     Column {
                         Spacer(modifier = Modifier.height(12.dp))
@@ -1282,7 +1525,7 @@ private fun NavigatingOverlay(
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
-                    .padding(start = 16.dp, bottom = 90.dp),
+                    .padding(start = 16.dp, bottom = aboveEtaBar),
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1303,10 +1546,10 @@ private fun NavigatingOverlay(
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
-                    .padding(end = 12.dp, bottom = 90.dp),
+                    .padding(end = 12.dp, bottom = aboveEtaBar),
             )
 
-            // Bottom: ETA Bar (68 dp height, 10 dp margins above nav bar).
+            // Bottom: ETA Bar (at least 68 dp tall, 10 dp margins above nav bar).
             NavigationEtaBar(
                 remainingDistanceMeters = navigating.remainingDistanceMeters,
                 remainingDurationSeconds = navigating.remainingDurationSeconds,
@@ -1318,7 +1561,8 @@ private fun NavigatingOverlay(
                     .navigationBarsPadding()
                     .windowInsetsPadding(horizontalInsets)
                     .padding(horizontal = 10.dp, vertical = 10.dp)
-                    .widthIn(max = 520.dp),
+                    .widthIn(max = 520.dp)
+                    .onSizeChanged { etaBarHeightPx = it.height },
             )
         }
     }
@@ -1326,7 +1570,15 @@ private fun NavigatingOverlay(
 
 /** Faster route offer, speed camera warning, parking suggestion and offline tag under the banner. */
 @Composable
-private fun NavigationAlerts(navigating: NavigationUiState.Navigating, actions: DriveActions) {
+private fun NavigationAlerts(
+    navigating: NavigationUiState.Navigating,
+    gpsSignalLost: Boolean,
+    actions: DriveActions,
+) {
+    if (gpsSignalLost) {
+        Spacer(modifier = Modifier.height(10.dp))
+        NoticeBanner(text = L10n.t("Segnale GPS perso: indicazioni in pausa"))
+    }
     navigating.fasterRoute?.let { offer ->
         Spacer(modifier = Modifier.height(10.dp))
         FasterRouteCard(
@@ -1359,7 +1611,10 @@ private fun ArrivedOverlay(
     horizontalInsets: WindowInsets,
     onResetNorth: () -> Unit,
     onFinish: () -> Unit,
+    onCardHeight: (Int) -> Unit,
 ) {
+    var cardHeightPx by remember { mutableIntStateOf(0) }
+    val aboveCard = with(LocalDensity.current) { cardHeightPx.toDp() }.coerceAtLeast(84.dp) + 24.dp
     Box(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -1369,7 +1624,7 @@ private fun ArrivedOverlay(
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    bottom = if (isLandscape) 14.dp else 108.dp,
+                    bottom = if (isLandscape) 14.dp else aboveCard,
                 ),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1386,7 +1641,11 @@ private fun ArrivedOverlay(
                 .navigationBarsPadding()
                 .windowInsetsPadding(horizontalInsets)
                 .padding(horizontal = 12.dp, vertical = 12.dp)
-                .widthIn(max = if (isLandscape) 340.dp else 520.dp),
+                .widthIn(max = if (isLandscape) 340.dp else 520.dp)
+                .onSizeChanged {
+                    cardHeightPx = it.height
+                    onCardHeight(it.height)
+                },
         )
     }
 }
@@ -1414,12 +1673,34 @@ private fun hasLocationPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
 
-/** Map distance after which "Cerca in questa zona" appears: about a third of the screen width. */
-private fun searchAreaThresholdMeters(lat: Double, zoom: Double): Double {
-    val metersPerPixel = 156_543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom)
-    return (metersPerPixel * 140.0).coerceAtLeast(400.0)
+private fun hasPreciseLocationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+
+/** False once the system has stopped showing the permission dialog (or after its first dismissal). */
+private fun canAskLocationAgain(context: Context): Boolean =
+    (context as? Activity)?.let { activity ->
+        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+    } ?: true
+
+private fun openAppSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ),
+        )
+    }
 }
 
+/** Vehicle position, or the map centre while it is unknown. */
+private fun currentCenter(state: DriveUiState, mapController: MapController): GeoPoint =
+    state.vehicle?.let { GeoPoint(it.lat, it.lon) }
+        ?: mapController.camera.value.let { GeoPoint(it.lat, it.lon) }
+
+/** Landscape width that leaves room for the alerts between the left column and the right buttons. */
+private const val LANDSCAPE_SIDE_ALERTS_MIN_WIDTH_DP = 720
 private const val NAV_POI_LABEL_MIN_ZOOM = 15.5f
 private const val DEFAULT_POI_LABEL_MIN_ZOOM = 16.8f
 

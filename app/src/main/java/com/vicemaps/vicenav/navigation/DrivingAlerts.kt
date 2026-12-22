@@ -1,5 +1,6 @@
 package com.vicemaps.vicenav.navigation
 
+import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.routing.SpeedCamera
 
 /**
@@ -70,10 +71,15 @@ class SpeedCameraAlerter(
     private val minWarnMeters: Double = 300.0,
     private val maxWarnMeters: Double = 800.0,
 ) {
-    private val sorted = cameras.sortedBy { it.alongMeters }
-    private val announced = HashSet<Int>()
+    private var sorted = cameras.sortedBy { it.alongMeters }
+    private val announced = HashSet<GeoPoint>()
 
     val count: Int get() = sorted.size
+
+    /** Replaces the list as more of the route is loaded; cameras already announced stay so. */
+    fun setCameras(cameras: List<SpeedCamera>) {
+        sorted = cameras.sortedBy { it.alongMeters }
+    }
 
     fun onProgress(alongMeters: Double, speedKmh: Float): SpeedCameraAlert? {
         val warnMeters = (speedKmh / 3.6 * 15.0).coerceIn(minWarnMeters, maxWarnMeters)
@@ -83,7 +89,7 @@ class SpeedCameraAlerter(
         val camera = sorted[index]
         val distance = (camera.alongMeters - alongMeters).coerceAtLeast(0.0)
         if (distance > warnMeters) return null
-        val announce = announced.add(index)
+        val announce = announced.add(camera.location)
         return SpeedCameraAlert(distance, camera.maxSpeedKmh, announce)
     }
 

@@ -35,6 +35,19 @@ class RouteGeometryTest {
     }
 
     @Test
+    fun `hinted and global projections find any position of a long route`() {
+        val route = RouteGeometry(List(200) { i -> GeoPoint(45.0 + i * 0.001, 7.6 + (i % 2) * 0.0005) }, closed = false)
+        for (meters in listOf(0.0, 1.0, 5_000.0, 12_345.0, route.totalLengthMeters)) {
+            val point = route.pointAt(meters)
+            assertEquals(meters, route.project(point.lat, point.lon).alongMeters, 0.5)
+            assertEquals(meters, route.project(point.lat, point.lon, hintMeters = meters + 20.0).alongMeters, 0.5)
+            // A hint past the end or far away falls back to the whole route.
+            assertEquals(meters, route.project(point.lat, point.lon, hintMeters = route.totalLengthMeters + 900.0).alongMeters, 0.5)
+        }
+        assertEquals(route.totalLengthMeters, route.metersAt(199), 0.0)
+    }
+
+    @Test
     fun `closed slice wraps across the loop end`() {
         val square = listOf(
             GeoPoint(0.0, 0.0),

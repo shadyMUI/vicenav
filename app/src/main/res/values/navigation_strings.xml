@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Texts shown by the system or before the app language is known; in the app use L10n. -->
 <resources>
-    <string name="navigation_widget_description">Manovra corrente e tempo di arrivo della navigazione ViceNav</string>
+    <string name="navigation_widget_description">Current maneuver and arrival time, with search, Home and Work buttons</string>
+    <string name="widget_idle">ViceNav • No active navigation</string>
+    <string name="widget_search">SEARCH</string>
+    <string name="widget_home">HOME</string>
+    <string name="widget_work">WORK</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search destination</string>
+    <string name="shortcut_home_short">Home</string>
+    <string name="shortcut_home_long">Navigate home</string>
+    <string name="shortcut_work_short">Work</string>
+    <string name="shortcut_work_long">Navigate to work</string>
 </resources>

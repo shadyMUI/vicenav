@@ -9,13 +9,20 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.net.ConnectivityManager
+import android.net.Network
 import android.view.Gravity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,18 +33,22 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -54,20 +65,28 @@ import com.vicemaps.vicenav.map.CameraSwitchAnimator
 import com.vicemaps.vicenav.map.CameraSwitchKind
 import com.vicemaps.vicenav.map.MapCameraState
 import com.vicemaps.vicenav.map.MapController
+import com.vicemaps.vicenav.map.OffScreenIndicator
+import com.vicemaps.vicenav.map.MapScale
 import com.vicemaps.vicenav.map.MarkerState
 import com.vicemaps.vicenav.map.PoiCatalog
 import com.vicemaps.vicenav.map.PoiCategory
 import com.vicemaps.vicenav.map.PoiIconFactory
 import com.vicemaps.vicenav.map.PoiSelection
 import com.vicemaps.vicenav.map.RouteGeometry
+import com.vicemaps.vicenav.map.ScaleBarInfo
 import com.vicemaps.vicenav.offline.OfflineMapServer
+import com.vicemaps.vicenav.search.MvtPoiDecoder
 import com.vicemaps.vicenav.search.PlaceSuggestion
 import com.vicemaps.vicenav.themes.LoadedTheme
 import com.vicemaps.vicenav.themes.ThemeRepository
 import com.vicemaps.vicenav.ui.components.OutlinedHudText
 import com.vicemaps.vicenav.ui.theme.ViceSans
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -95,10 +114,7 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 
 private const val PLAYER_SOURCE_ID = "vicenav-player-source"
 private const val PLAYER_ACCURACY_LAYER_ID = "vicenav-player-accuracy"
@@ -120,10 +136,11 @@ private const val SATELLITE_TILE_URL = "https://server.arcgisonline.com/ArcGIS/r
 private const val BIKE_TILE_URL = "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png"
 private const val TRANSIT_TILE_URL = "https://a.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png"
 private const val ROUTE_ALT_TAP_TOLERANCE_DP = 22f
-private const val METERS_PER_PX_EQUATOR_Z0 = 156543.03392
-private val SCALE_STEPS_METERS = intArrayOf(10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000)
 
-private data class ScaleBarInfo(val label: String, val widthDp: Float)
+private const val OSM_ATTRIBUTION = "<a href=\"https://www.openstreetmap.org/copyright\">© OpenStreetMap</a>"
+private const val SATELLITE_ATTRIBUTION = "<a href=\"https://www.esri.com\">© Esri, Maxar, Earthstar Geographics</a>"
+private const val BIKE_ATTRIBUTION = "<a href=\"https://www.cyclosm.org\">© CyclOSM</a> $OSM_ATTRIBUTION"
+private const val TRANSIT_ATTRIBUTION = "<a href=\"https://www.openrailwaymap.org\">© OpenRailwayMap</a> $OSM_ATTRIBUTION"
 
 private const val ROUTE_SOURCE_ID = "vicenav-route-source"
 private const val ROUTE_CASING_LAYER_ID = "vicenav-route-casing"
@@ -155,6 +172,12 @@ private const val POI_MIN_ZOOM = 14.8f
 private const val POI_LABEL_MIN_ZOOM = 16.8f
 private const val POI_TAP_TOLERANCE_DP = 16f
 private const val POI_FOCUS_ANIM_MILLIS = 620
+/** The card grows in several steps while photos and reviews load: wait for it to settle. */
+private const val POI_REFOCUS_DELAY_MILLIS = 400L
+private val POI_FOCUS_MIN_VISIBLE = 72.dp
+private val ATTRIBUTION_MARGIN = 8.dp
+/** Lets a new connection settle before the style is loaded again. */
+private const val RECONNECT_DELAY_MILLIS = 1_500L
 
 private const val ROUTE_PINK = 0xFFFF4D9E.toInt()
 private const val ROUTE_EDGE = 0xFFFFE0F0.toInt()
@@ -166,6 +189,22 @@ private const val ROUTE_UPDATE_INTERVAL_NANOS = 50_000_000L
 private const val CAMERA_ANIM_MILLIS = 700
 private const val NORTH_ANIM_MILLIS = 380
 private const val SNAP_TO_VEHICLE_METERS = 2.0
+
+/** Free space between the vehicle cursor center and the card below it. */
+private val VEHICLE_CLEARANCE = 52.dp
+
+/**
+ * One-shot requests already handled. Starts from the values found at the first composition, so a
+ * recreated screen (rotation) does not replay the last animation. Kept by the caller when the map
+ * can leave the screen, so a request made meanwhile is still played when it comes back.
+ */
+class HandledRequests(
+    var cameraSwitch: Int,
+    var northReset: Int,
+    var overview: Int,
+    var poiFocus: Int,
+    var searchFrame: Int,
+)
 
 /**
  * Hosts the MapLibre [MapView] inside Compose with full lifecycle safety, gesture handling,
@@ -210,6 +249,34 @@ fun MapPanel(
     safeBottom: Dp = 100.dp,
     safeLeft: Dp = 20.dp,
     safeRight: Dp = 20.dp,
+    /** Distance from the bottom edge to the top of the place card, if [safeBottom] leaves it out. */
+    poiCardInset: Dp = 0.dp,
+    /** Called with the seq of a camera switch once it has been played (or skipped as stale). */
+    onCameraSwitchFinished: (Int) -> Unit = {},
+    /** Where the attribution button sits: a bottom margin that no overlay covers. */
+    attributionGravity: Int = Gravity.BOTTOM or Gravity.END,
+    /** Bottom margin of the attribution button; `null` keeps it just above the system bar. */
+    attributionBottom: Dp? = null,
+    /** Zoom applied when it changes, keeping the center (offline area preview). */
+    fitZoom: Double? = null,
+    tiltEnabled: Boolean = true,
+    /** Live camera center and zoom, also during gestures and animations. */
+    onCameraMove: (center: GeoPoint, zoom: Double) -> Unit = { _, _ -> },
+    handled: HandledRequests = remember {
+        HandledRequests(
+            cameraSwitch = cameraSwitch?.seq ?: 0,
+            northReset = northResetSeq,
+            overview = overviewSeq,
+            poiFocus = poiFocusSeq,
+            searchFrame = searchResultsFrameSeq,
+        )
+    },
+    /** The whole route is being shown: frame it again if the screen is recreated. */
+    routeOverviewActive: Boolean = false,
+    /** The route preview card is open: keep what it frames in view while the card changes height. */
+    previewActive: Boolean = false,
+    /** Height covered at the bottom while following: the vehicle stays above it. */
+    vehicleBottomInset: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -235,7 +302,23 @@ fun MapPanel(
     val currentPoiIconsEnabled by rememberUpdatedState(poiIconsEnabled)
     val currentPoiLabelsEnabled by rememberUpdatedState(poiLabelsEnabled)
     val currentSelectedPoi by rememberUpdatedState(selectedPoi)
+    val currentPoiCardInset by rememberUpdatedState(poiCardInset)
+    val currentOnCameraSwitchFinished by rememberUpdatedState(onCameraSwitchFinished)
+    val currentOnCameraMove by rememberUpdatedState(onCameraMove)
+    val currentRouteOverviewActive by rememberUpdatedState(routeOverviewActive)
+    val currentCameraSwitch by rememberUpdatedState(cameraSwitch)
+    val currentVehicleInset by rememberUpdatedState(vehicleBottomInset)
+    // Destination view shown last by a camera switch and the gestures counted then.
+    var landingPose by remember { mutableStateOf<CameraPose?>(null) }
+    var landingGestures by remember { mutableIntStateOf(0) }
 
+    // Padding that centers the destination in the area left free by the preview card.
+    fun landingPadding(): DoubleArray = with(density) {
+        val vertical = verticalPadding(-(currentSafeBottom - currentSafeTop).toPx().toDouble())
+        doubleArrayOf((currentSafeLeft - currentSafeRight).toPx().toDouble().coerceAtLeast(0.0), vertical[1], 0.0, vertical[3])
+    }
+    fun vehiclePadding(view: MapView): Double =
+        topPadding(view, controller, with(density) { currentVehicleInset.toPx() + VEHICLE_CLEARANCE.toPx() * (if (currentVehicleInset > 0.dp) 1 else 0) })
     val mapView = remember {
         MapView(context).apply { onCreate(null) }
     }
@@ -271,6 +354,10 @@ fun MapPanel(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (!destroyed) {
+                // MapLibre releases its network receiver and file source only in onStop().
+                val state = lifecycleOwner.lifecycle.currentState
+                if (state.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
+                if (state.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
                 mapView.onDestroy()
                 destroyed = true
             }
@@ -280,43 +367,67 @@ fun MapPanel(
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
     var scaleBarInfo by remember { mutableStateOf<ScaleBarInfo?>(null) }
+    var viewportHeight by remember { mutableIntStateOf(0) }
+    // Map gestures so far; the POI focus stops adjusting itself after one.
+    var gestureCount by remember { mutableIntStateOf(0) }
+    var styleReloadSeq by remember { mutableIntStateOf(0) }
     // Clamped edge dot offset (px); non-null ONLY when destination is set and off-screen.
     var offScreenWaypointOffset by remember { mutableStateOf<Offset?>(null) }
     val showOffScreenWaypoint by remember { derivedStateOf { offScreenWaypointOffset != null } }
 
+    // Back online after tiles or glyphs could not be served: load the style again.
+    DisposableEffect(mapView) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        var disposed = false
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                mapView.postDelayed(
+                    { if (!disposed && OfflineMapServer.consumeOutage()) styleReloadSeq++ },
+                    RECONNECT_DELAY_MILLIS,
+                )
+            }
+        }
+        val registered = manager != null && runCatching { manager.registerDefaultNetworkCallback(callback) }.isSuccess
+        onDispose {
+            disposed = true
+            if (registered) runCatching { manager?.unregisterNetworkCallback(callback) }
+        }
+    }
+
     LaunchedEffect(mapView) {
+        val onGesture = {
+            gestureCount++
+            currentOnUserGesture()
+        }
         mapView.getMapAsync { map ->
             map.uiSettings.apply {
                 setCompassEnabled(false)
                 setLogoEnabled(false)
                 setAttributionEnabled(true)
-                setAttributionGravity(Gravity.BOTTOM or Gravity.END)
-                val margin = (8 * context.resources.displayMetrics.density).toInt()
-                setAttributionMargins(0, 0, margin, margin)
                 setAttributionTintColor(attributionTint)
                 setRotateGesturesEnabled(true)
-                setTiltGesturesEnabled(true)
+                setTiltGesturesEnabled(tiltEnabled)
                 setZoomGesturesEnabled(true)
                 setScrollGesturesEnabled(true)
                 setDoubleTapGesturesEnabled(true)
             }
             map.addOnMoveListener(object : MapLibreMap.OnMoveListener {
-                override fun onMoveBegin(detector: MoveGestureDetector) = currentOnUserGesture()
+                override fun onMoveBegin(detector: MoveGestureDetector) = onGesture()
                 override fun onMove(detector: MoveGestureDetector) = Unit
                 override fun onMoveEnd(detector: MoveGestureDetector) = Unit
             })
             map.addOnRotateListener(object : MapLibreMap.OnRotateListener {
-                override fun onRotateBegin(detector: RotateGestureDetector) = currentOnUserGesture()
+                override fun onRotateBegin(detector: RotateGestureDetector) = onGesture()
                 override fun onRotate(detector: RotateGestureDetector) = Unit
                 override fun onRotateEnd(detector: RotateGestureDetector) = Unit
             })
             map.addOnScaleListener(object : MapLibreMap.OnScaleListener {
-                override fun onScaleBegin(detector: StandardScaleGestureDetector) = currentOnUserGesture()
+                override fun onScaleBegin(detector: StandardScaleGestureDetector) = onGesture()
                 override fun onScale(detector: StandardScaleGestureDetector) = Unit
                 override fun onScaleEnd(detector: StandardScaleGestureDetector) = Unit
             })
             map.addOnShoveListener(object : MapLibreMap.OnShoveListener {
-                override fun onShoveBegin(detector: ShoveGestureDetector) = currentOnUserGesture()
+                override fun onShoveBegin(detector: ShoveGestureDetector) = onGesture()
                 override fun onShove(detector: ShoveGestureDetector) = Unit
                 override fun onShoveEnd(detector: ShoveGestureDetector) = Unit
             })
@@ -379,6 +490,7 @@ fun MapPanel(
                                 categoryLabel = L10n.t(match.category.label),
                                 iconId = match.category.iconId,
                                 location = GeoPoint(point.latitude(), point.longitude()),
+                                osmRef = feature.id()?.toLongOrNull()?.let(MvtPoiDecoder::osmRefFor),
                             ),
                         )
                         return@addOnMapClickListener true
@@ -395,14 +507,15 @@ fun MapPanel(
                 val pos = map.cameraPosition
                 controller.onMapBearingChanged(pos.bearing.toDouble())
                 pos.target?.let { target ->
-                    val nextScale = computeScaleBarInfo(target.latitude, pos.zoom, density.density)
+                    val nextScale = MapScale.scaleBarFor(target.latitude, pos.zoom)
                     if (nextScale != scaleBarInfo) scaleBarInfo = nextScale
+                    currentOnCameraMove(GeoPoint(target.latitude, target.longitude), pos.zoom)
                 }
             }
             map.addOnCameraIdleListener {
                 val position = map.cameraPosition
                 position.target?.let { target ->
-                    val nextScale = computeScaleBarInfo(target.latitude, position.zoom, density.density)
+                    val nextScale = MapScale.scaleBarFor(target.latitude, position.zoom)
                     if (nextScale != scaleBarInfo) scaleBarInfo = nextScale
                     if (!controller.isFollowing.value) {
                         controller.syncCamera(
@@ -417,22 +530,72 @@ fun MapPanel(
             }
             map.moveCamera(
                 CameraUpdateFactory.newCameraPosition(
-                    controller.camera.value.toCameraPosition(topPadding(mapView, controller)),
+                    // The low anchor is for the vehicle; a place or a map moved by hand stays centered.
+                    controller.camera.value.toCameraPosition(
+                        if (controller.isFollowing.value) vehiclePadding(mapView) else 0.0,
+                    ),
                 ),
             )
             mapInstance = map
         }
     }
 
+    // Keep the attribution button reachable: above the system bar or the overlay of the caller.
+    val layoutDirection = LocalLayoutDirection.current
+    val systemBars = WindowInsets.navigationBars.asPaddingValues()
+    val attributionBottomMargin = attributionBottom ?: (systemBars.calculateBottomPadding() + ATTRIBUTION_MARGIN)
+    val attributionStartMargin = systemBars.calculateStartPadding(layoutDirection) + ATTRIBUTION_MARGIN
+    val attributionEndMargin = systemBars.calculateEndPadding(layoutDirection) + ATTRIBUTION_MARGIN
+    LaunchedEffect(
+        mapInstance,
+        attributionGravity,
+        attributionBottomMargin,
+        attributionStartMargin,
+        attributionEndMargin,
+    ) {
+        val map = mapInstance ?: return@LaunchedEffect
+        with(density) {
+            map.uiSettings.setAttributionGravity(attributionGravity)
+            map.uiSettings.setAttributionMargins(
+                attributionStartMargin.roundToPx(),
+                0,
+                attributionEndMargin.roundToPx(),
+                attributionBottomMargin.roundToPx(),
+            )
+        }
+    }
+
+    // Fit the requested zoom around the current center; the first time there is nothing to animate.
+    var fitZoomApplied by remember { mutableStateOf(false) }
+    LaunchedEffect(mapInstance, fitZoom, viewportHeight) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val zoom = fitZoom ?: return@LaunchedEffect
+        if (viewportHeight <= 0) return@LaunchedEffect
+        val update = CameraUpdateFactory.newCameraPosition(
+            CameraPosition.Builder(map.cameraPosition)
+                .zoom(zoom)
+                .padding(verticalPadding(mapView, controller))
+                .build(),
+        )
+        if (fitZoomApplied) {
+            map.animateCamera(update, NORTH_ANIM_MILLIS)
+        } else {
+            map.moveCamera(update)
+            fitZoomApplied = true
+        }
+    }
+
     // Apply Day / Night style JSON and reinstall overlay layers.
     val styleJson = theme?.styleJson
-    LaunchedEffect(mapInstance, styleJson) {
+    LaunchedEffect(mapInstance, styleJson, styleReloadSeq) {
         val map = mapInstance ?: return@LaunchedEffect
         val json = styleJson ?: return@LaunchedEffect
         loadedStyle = null
         val isNight = theme?.config?.id == ThemeRepository.NIGHT_THEME_ID
         val iconDensity = density.density
-        map.setStyle(Style.Builder().fromJson(OfflineMapServer.rewriteStyle(context, json))) { style ->
+        // Starting the loopback server and rewriting the style stay off the main thread.
+        val localJson = withContext(Dispatchers.IO) { OfflineMapServer.rewriteStyle(context, json) }
+        map.setStyle(Style.Builder().fromJson(localJson)) { style ->
             // POI layers sit above buildings and street labels; route and cursor go on top of them.
             installPoiLayers(
                 style = style,
@@ -510,7 +673,8 @@ fun MapPanel(
     // Frame the nearest search pins + vehicle position when entering map-results mode.
     LaunchedEffect(mapInstance, searchResultsFrameSeq) {
         val map = mapInstance ?: return@LaunchedEffect
-        if (searchResultsFrameSeq <= 0) return@LaunchedEffect
+        if (searchResultsFrameSeq <= handled.searchFrame) return@LaunchedEffect
+        handled.searchFrame = searchResultsFrameSeq
         val pins = currentSearchPins
         if (pins.isEmpty()) return@LaunchedEffect
         currentOnUserGesture()
@@ -568,27 +732,54 @@ fun MapPanel(
     }
 
     // Tapped POI: pause follow mode and glide the camera so the POI stays clear of the bottom card.
+    // The card grows while details load: follow it until the user moves the map.
     LaunchedEffect(mapInstance, poiFocusSeq) {
         val map = mapInstance ?: return@LaunchedEffect
-        if (poiFocusSeq <= 0) return@LaunchedEffect
+        val isNew = poiFocusSeq > handled.poiFocus
+        handled.poiFocus = poiFocusSeq
         val poi = currentSelectedPoi ?: return@LaunchedEffect
-        currentOnUserGesture()
-        val topPx = with(density) { (currentSafeTop + 16.dp).roundToPx() }
-        val bottomPx = with(density) { (currentSafeBottom + 72.dp).roundToPx() }
-        val position = CameraPosition.Builder()
-            .target(LatLng(poi.location.lat, poi.location.lon))
-            .zoom(maxOf(map.cameraPosition.zoom, 17.0))
-            .bearing(0.0)
-            .tilt(0.0)
-            .padding(0.0, topPx.toDouble(), 0.0, bottomPx.toDouble())
-            .build()
-        map.animateCamera(CameraUpdateFactory.newCameraPosition(position), POI_FOCUS_ANIM_MILLIS)
+        // Recreated screen: same place, but the free area has changed.
+        if (!isNew && controller.isFollowing.value) return@LaunchedEffect
+        snapshotFlow { viewportHeight }.first { it > 0 }
+        if (isNew) currentOnUserGesture()
+        val gesturesAtFocus = gestureCount
+        var focusedBottom = currentSafeBottom + 72.dp
+        fun focusAbove(bottom: Dp, zoom: Double) {
+            val (topPx, bottomPx) = with(density) {
+                poiFocusPadding(
+                    heightPx = mapView.height,
+                    topPx = (currentSafeTop + 16.dp).roundToPx(),
+                    bottomPx = bottom.roundToPx(),
+                    minVisiblePx = POI_FOCUS_MIN_VISIBLE.roundToPx(),
+                )
+            }
+            val position = CameraPosition.Builder()
+                .target(LatLng(poi.location.lat, poi.location.lon))
+                .zoom(zoom)
+                .bearing(0.0)
+                .tilt(0.0)
+                .padding(0.0, topPx.toDouble(), 0.0, bottomPx.toDouble())
+                .build()
+            val update = CameraUpdateFactory.newCameraPosition(position)
+            if (isNew) map.animateCamera(update, POI_FOCUS_ANIM_MILLIS) else map.moveCamera(update)
+        }
+        val zoom = maxOf(map.cameraPosition.zoom, 17.0)
+        focusAbove(focusedBottom, zoom)
+        snapshotFlow { maxOf(currentPoiCardInset, currentSafeBottom + 72.dp) }.collectLatest { inset ->
+            delay(POI_REFOCUS_DELAY_MILLIS)
+            val samePoi = currentSelectedPoi?.location == poi.location
+            if (samePoi && gestureCount == gesturesAtFocus && !controller.isFollowing.value && inset > focusedBottom) {
+                focusedBottom = inset
+                focusAbove(inset, zoom)
+            }
+        }
     }
 
     // Compass tap: smoothly rotate map bearing back to North (0°) and flatten tilt (0°).
     LaunchedEffect(mapInstance, northResetSeq) {
         val map = mapInstance ?: return@LaunchedEffect
-        if (northResetSeq <= 0) return@LaunchedEffect
+        if (northResetSeq <= handled.northReset) return@LaunchedEffect
+        handled.northReset = northResetSeq
         val flatNorth = CameraPosition.Builder(map.cameraPosition)
             .bearing(0.0)
             .tilt(0.0)
@@ -599,7 +790,12 @@ fun MapPanel(
     // Overview button in Navigating: flat north-up view of the remaining route.
     LaunchedEffect(mapInstance, overviewSeq) {
         val map = mapInstance ?: return@LaunchedEffect
-        if (overviewSeq <= 0) return@LaunchedEffect
+        val isNew = overviewSeq > handled.overview
+        handled.overview = overviewSeq
+        if (!isNew) {
+            if (!currentRouteOverviewActive || cameraSwitch != null) return@LaunchedEffect
+            snapshotFlow { viewportHeight }.first { it > 0 }
+        }
         val overlay = currentOverlay ?: return@LaunchedEffect
         if (overlay.points.size < 2) return@LaunchedEffect
         frameRouteBounds(
@@ -610,6 +806,7 @@ fun MapPanel(
             topPx = with(density) { (currentSafeTop + 20.dp).roundToPx() },
             rightPx = with(density) { (currentSafeRight + 28.dp).roundToPx() },
             bottomPx = with(density) { (currentSafeBottom + 20.dp).roundToPx() },
+            animate = isNew,
         )
     }
 
@@ -619,6 +816,14 @@ fun MapPanel(
         val map = mapInstance ?: return@LaunchedEffect
         val request = cameraSwitch ?: return@LaunchedEffect
         val plan = request.plan
+        if (request.seq <= handled.cameraSwitch) {
+            // Already played before the screen was recreated. A return cut short by the
+            // recreation must still end up following the vehicle.
+            if (plan.kind == CameraSwitchKind.RETURN) controller.recenter()
+            currentOnCameraSwitchFinished(request.seq)
+            return@LaunchedEffect
+        }
+        handled.cameraSwitch = request.seq
         when (plan.kind) {
             CameraSwitchKind.OVERVIEW -> {
                 val overlay = currentOverlay ?: return@LaunchedEffect
@@ -640,7 +845,7 @@ fun MapPanel(
             CameraSwitchKind.EASE -> {
                 controller.onUserGesture()
                 map.animateCamera(
-                    CameraUpdateFactory.newCameraPosition(plan.end.toCameraPosition(0.0)),
+                    CameraUpdateFactory.newCameraPosition(plan.end.toCameraPosition(landingPadding())),
                     CameraSwitchAnimator.EASE_DURATION_MILLIS.toInt(),
                 )
                 delay(CameraSwitchAnimator.EASE_DURATION_MILLIS)
@@ -670,7 +875,7 @@ fun MapPanel(
                     }
                 }
                 val endPadding = if (plan.kind == CameraSwitchKind.RETURN) {
-                    topPadding(mapView, controller)
+                    vehiclePadding(mapView)
                 } else {
                     0.0
                 }
@@ -684,9 +889,9 @@ fun MapPanel(
                         val progress = (elapsed.toFloat() / totalMillis).coerceIn(0f, 1f)
                         val pose = CameraSwitchAnimator.poseAt(plan, elapsed.toFloat())
                         val padding = if (plan.kind == CameraSwitchKind.RETURN) {
-                            endPadding * progress
+                            verticalPadding(endPadding * progress)
                         } else {
-                            0.0
+                            landingPadding().map { it * progress }.toDoubleArray()
                         }
                         map.moveCamera(
                             CameraUpdateFactory.newCameraPosition(pose.toCameraPosition(padding)),
@@ -697,7 +902,11 @@ fun MapPanel(
                 }
                 if (!isActive) return@LaunchedEffect
                 map.moveCamera(
-                    CameraUpdateFactory.newCameraPosition(plan.end.toCameraPosition(endPadding)),
+                    CameraUpdateFactory.newCameraPosition(
+                        plan.end.toCameraPosition(
+                            if (plan.kind == CameraSwitchKind.RETURN) verticalPadding(endPadding) else landingPadding(),
+                        ),
+                    ),
                 )
                 controller.syncCamera(
                     lat = plan.end.lat,
@@ -710,6 +919,34 @@ fun MapPanel(
                     controller.recenter()
                 }
             }
+        }
+        landingPose = plan.end.takeIf { plan.kind == CameraSwitchKind.SEARCH_FLIGHT || plan.kind == CameraSwitchKind.EASE }
+        landingGestures = gestureCount
+        currentOnCameraSwitchFinished(request.seq)
+    }
+
+    // The preview card grows while route, weather and elevation load: frame the same view again
+    // in the free area, unless the user has moved the map.
+    LaunchedEffect(mapInstance, previewActive, safeBottom, safeTop) {
+        val map = mapInstance ?: return@LaunchedEffect
+        if (!previewActive) return@LaunchedEffect
+        delay(POI_REFOCUS_DELAY_MILLIS)
+        snapshotFlow { currentCameraSwitch }.first { it == null }
+        if (gestureCount != landingGestures || controller.isFollowing.value) return@LaunchedEffect
+        val overlay = currentOverlay
+        val pose = landingPose
+        if (currentRouteOverviewActive && overlay != null && overlay.points.size >= 2) {
+            frameRouteBounds(
+                map = map,
+                points = overlay.points,
+                marker = controller.marker.value,
+                leftPx = with(density) { (currentSafeLeft + 28.dp).roundToPx() },
+                topPx = with(density) { currentSafeTop.roundToPx() },
+                rightPx = with(density) { (currentSafeRight + 28.dp).roundToPx() },
+                bottomPx = with(density) { (currentSafeBottom + 12.dp).roundToPx() },
+            )
+        } else if (!currentRouteOverviewActive && pose != null) {
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(pose.toCameraPosition(landingPadding())), NORTH_ANIM_MILLIS)
         }
     }
 
@@ -795,7 +1032,7 @@ fun MapPanel(
         var lastPadding = Double.NaN
         var lastMarker: MarkerState? = null
         var lastConeVisible: Boolean? = null
-        var lastAccuracyRadiusPx = -1f
+        var lastAccuracyRadiusDp = -1f
         var lastOverlayRef: RouteOverlay? = null
         var lastTailFraction = Float.NaN
 
@@ -808,7 +1045,7 @@ fun MapPanel(
                 }
                 lastFrameNanos = frameNanos
                 val camera = controller.tick(dt)
-                val padding = topPadding(mapView, controller)
+                val padding = vehiclePadding(mapView)
                 if (controller.isFollowing.value && (camera != lastApplied || padding != lastPadding)) {
                     map.moveCamera(
                         CameraUpdateFactory.newCameraPosition(camera.toCameraPosition(padding)),
@@ -832,18 +1069,19 @@ fun MapPanel(
                     lastConeVisible = coneVisible
                 }
                 val accuracy = currentVehicleAccuracy
-                val desiredRadiusPx = if (marker != null && accuracy != null && accuracy in 6f..250f) {
-                    val mpp = metersPerPixel(marker.lat, map.cameraPosition.zoom)
-                    if (mpp > 0.0) (accuracy / mpp).toFloat().coerceIn(18f, 95f) else 0f
+                // circleRadius is in dp, whatever the screen density.
+                val desiredRadiusDp = if (marker != null && accuracy != null && accuracy in 6f..250f) {
+                    val metersPerDp = MapScale.metersPerDp(marker.lat, map.cameraPosition.zoom)
+                    (accuracy / metersPerDp).toFloat().coerceIn(18f, 190f)
                 } else {
                     0f
                 }
-                if (abs(desiredRadiusPx - lastAccuracyRadiusPx) > 1.5f || (desiredRadiusPx == 0f && lastAccuracyRadiusPx != 0f)) {
+                if (abs(desiredRadiusDp - lastAccuracyRadiusDp) > 1.5f || (desiredRadiusDp == 0f && lastAccuracyRadiusDp != 0f)) {
                     playerAccuracyLayer?.setProperties(
-                        PropertyFactory.visibility(if (desiredRadiusPx > 0f) Property.VISIBLE else Property.NONE),
-                        PropertyFactory.circleRadius(if (desiredRadiusPx > 0f) desiredRadiusPx else 18f),
+                        PropertyFactory.visibility(if (desiredRadiusDp > 0f) Property.VISIBLE else Property.NONE),
+                        PropertyFactory.circleRadius(if (desiredRadiusDp > 0f) desiredRadiusDp else 18f),
                     )
-                    lastAccuracyRadiusPx = desiredRadiusPx
+                    lastAccuracyRadiusDp = desiredRadiusDp
                 }
 
                 val overlay = currentOverlay
@@ -900,7 +1138,7 @@ fun MapPanel(
                             mapView = mapView,
                             target = target,
                             focalY = if (controller.isFollowing.value) {
-                                mapView.height * controller.config.vehicleScreenY
+                                ((mapView.height + vehiclePadding(mapView)) / 2.0).toFloat()
                             } else {
                                 mapView.height / 2f
                             },
@@ -916,7 +1154,10 @@ fun MapPanel(
     }
 
     Box(modifier = modifier) {
-        AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
+        AndroidView(
+            factory = { mapView },
+            modifier = Modifier.matchParentSize().onSizeChanged { viewportHeight = it.height },
+        )
 
         // Off-screen destination edge indicator (14 dp pink dot with 2 dp near-black border).
         val dotSize = 14.dp
@@ -970,26 +1211,6 @@ private fun MapScaleBar(info: ScaleBarInfo, modifier: Modifier = Modifier) {
     }
 }
 
-private fun metersPerPixel(lat: Double, zoom: Double): Double =
-    METERS_PER_PX_EQUATOR_Z0 * cos(Math.toRadians(lat)).coerceAtLeast(0.01) / 2.0.pow(zoom)
-
-private fun computeScaleBarInfo(lat: Double, zoom: Double, density: Float): ScaleBarInfo? {
-    if (density <= 0f) return null
-    val mpp = metersPerPixel(lat, zoom)
-    if (mpp <= 0.0 || !mpp.isFinite()) return null
-    val minPx = 52f * density
-    val maxPx = 108f * density
-    val chosen = SCALE_STEPS_METERS.firstOrNull { meters ->
-        val px = (meters / mpp).toFloat()
-        px in minPx..maxPx
-    } ?: SCALE_STEPS_METERS.minByOrNull { meters ->
-        abs((meters / mpp).toFloat() - 80f * density)
-    } ?: return null
-    val widthDp = ((chosen / mpp).toFloat() / density).coerceIn(36f, 120f)
-    val label = if (chosen >= 1_000) "${chosen / 1_000} km" else "$chosen m"
-    return ScaleBarInfo(label = label, widthDp = widthDp)
-}
-
 private fun combineTailAndRemaining(
     tail: List<GeoPoint>,
     remaining: List<GeoPoint>,
@@ -1018,6 +1239,7 @@ private fun frameRouteBounds(
     topPx: Int,
     rightPx: Int,
     bottomPx: Int,
+    animate: Boolean = true,
 ) {
     val bounds = runCatching {
         LatLngBounds.Builder().apply {
@@ -1025,16 +1247,32 @@ private fun frameRouteBounds(
             marker?.let { include(LatLng(it.lat, it.lon)) }
         }.build()
     }.getOrNull() ?: return
-    map.animateCamera(
-        CameraUpdateFactory.newLatLngBounds(bounds, 0.0, 0.0, leftPx, topPx, rightPx, bottomPx),
-        CAMERA_ANIM_MILLIS,
-    )
+    val update = CameraUpdateFactory.newLatLngBounds(bounds, 0.0, 0.0, leftPx, topPx, rightPx, bottomPx)
+    if (animate) map.animateCamera(update, CAMERA_ANIM_MILLIS) else map.moveCamera(update)
 }
 
 /** Top content padding that anchors the vehicle cursor at [MapCameraConfig.vehicleScreenY]. */
-private fun topPadding(mapView: MapView, controller: MapController): Double {
-    val y = controller.config.vehicleScreenY.coerceIn(0.5f, 0.9f)
-    return (mapView.height * (2f * y - 1f)).toDouble().coerceAtLeast(0.0)
+private fun topPadding(mapView: MapView, controller: MapController, coveredBottomPx: Float = 0f): Double {
+    val free = if (mapView.height > 0) 1f - coveredBottomPx / mapView.height else 1f
+    val y = controller.config.vehicleScreenY.coerceAtMost(free.coerceAtLeast(0.3f)).coerceIn(0.1f, 0.9f)
+    return (mapView.height * (2f * y - 1f)).toDouble()
+}
+
+/** [topPadding] as left, top, right, bottom: a negative value moves to the bottom side. */
+private fun verticalPadding(topPaddingPx: Double): DoubleArray =
+    doubleArrayOf(0.0, topPaddingPx.coerceAtLeast(0.0), 0.0, (-topPaddingPx).coerceAtLeast(0.0))
+
+private fun verticalPadding(mapView: MapView, controller: MapController): DoubleArray =
+    verticalPadding(topPadding(mapView, controller))
+
+/**
+ * Top and bottom padding that center a place in the area left free by the top bar and its card,
+ * always leaving [minVisiblePx] of map (a tall card in landscape may cover almost everything).
+ */
+internal fun poiFocusPadding(heightPx: Int, topPx: Int, bottomPx: Int, minVisiblePx: Int): Pair<Int, Int> {
+    val available = (heightPx - minVisiblePx).coerceAtLeast(0)
+    val bottom = bottomPx.coerceIn(0, available)
+    return topPx.coerceIn(0, available - bottom) to bottom
 }
 
 /**
@@ -1055,28 +1293,17 @@ private fun projectOffScreenToSafePerimeter(
     val width = mapView.width.toFloat()
     val height = mapView.height.toFloat()
     if (width <= 0f || height <= 0f) return null
-    val left = leftInset
-    val right = width - rightInset
-    val top = topInset
-    val bottom = height - bottomInset
-    if (right <= left || bottom <= top) return null
-
+    val camera = map.cameraPosition
+    val center = camera.target ?: return null
     val screen = map.projection.toScreenLocation(LatLng(target.lat, target.lon))
-    if (screen.x.isNaN() || screen.y.isNaN()) return null
-
-    // Already visible on screen inside the safe rectangle: hide the edge indicator.
-    if (screen.x in left..right && screen.y in top..bottom) return null
-
-    val originX = width / 2f
-    val originY = focalY.coerceIn(top, bottom)
-    val dx = screen.x - originX
-    val dy = screen.y - originY
-    var scale = 1f
-    if (abs(dx) > 1e-3f) scale = min(scale, ((if (dx > 0) right else left) - originX) / dx)
-    if (abs(dy) > 1e-3f) scale = min(scale, ((if (dy > 0) bottom else top) - originY) / dy)
-    val clampedX = (originX + dx * scale).coerceIn(left, right)
-    val clampedY = (originY + dy * scale).coerceIn(top, bottom)
-    return Offset(clampedX, clampedY)
+    return OffScreenIndicator.place(
+        projected = OffScreenIndicator.Point(screen.x, screen.y),
+        origin = OffScreenIndicator.Point(width / 2f, focalY),
+        safe = OffScreenIndicator.Rect(leftInset, topInset, width - rightInset, height - bottomInset),
+        center = GeoPoint(center.latitude, center.longitude),
+        target = target,
+        bearingDeg = camera.bearing,
+    )?.let { Offset(it.x, it.y) }
 }
 
 private fun MapCameraState.toCameraPosition(topPaddingPx: Double): CameraPosition =
@@ -1085,16 +1312,20 @@ private fun MapCameraState.toCameraPosition(topPaddingPx: Double): CameraPositio
         .zoom(zoom)
         .bearing(bearingDeg)
         .tilt(pitchDeg)
-        .padding(0.0, topPaddingPx, 0.0, 0.0)
+        .padding(verticalPadding(topPaddingPx))
         .build()
 
 private fun CameraPose.toCameraPosition(topPaddingPx: Double): CameraPosition =
+    toCameraPosition(verticalPadding(topPaddingPx))
+
+/** [padding]: left, top, right, bottom in px. */
+private fun CameraPose.toCameraPosition(padding: DoubleArray): CameraPosition =
     CameraPosition.Builder()
         .target(LatLng(lat, lon))
         .zoom(zoom)
         .bearing(bearingDeg)
         .tilt(pitchDeg)
-        .padding(0.0, topPaddingPx, 0.0, 0.0)
+        .padding(padding)
         .build()
 
 private fun syncControllerFromMap(map: MapLibreMap, controller: MapController) {
@@ -1327,6 +1558,8 @@ private fun installMarkerLayers(style: Style) {
 }
 
 private fun applyRouteGradient(style: Style, tailFraction: Float) {
+    // A newer style may already be loading: the frame loop restarts with it.
+    if (!style.isFullyLoaded) return
     style.getLayer(ROUTE_CASING_LAYER_ID)?.setProperties(
         PropertyFactory.lineGradient(fadeInGradient(ROUTE_EDGE, 0.78f, tailFraction)),
     )
@@ -1365,11 +1598,19 @@ private fun installOverlayMapLayers(style: Style) {
         style.getLayer(POI_SELECTED_LAYER_ID) != null -> POI_SELECTED_LAYER_ID
         else -> null
     }
-    fun addRasterOverlay(sourceId: String, layerId: String, url: String, maxZoom: Float, opacity: Float) {
+    fun addRasterOverlay(
+        sourceId: String,
+        layerId: String,
+        url: String,
+        maxZoom: Float,
+        opacity: Float,
+        attribution: String,
+    ) {
         if (style.getSource(sourceId) == null) {
             val tileSet = TileSet("2.2.0", url).apply {
                 minZoom = 0f
                 this.maxZoom = maxZoom
+                this.attribution = attribution
             }
             style.addSource(RasterSource(sourceId, tileSet, 256))
         }
@@ -1381,9 +1622,9 @@ private fun installOverlayMapLayers(style: Style) {
             if (anchor != null) style.addLayerBelow(layer, anchor) else style.addLayer(layer)
         }
     }
-    addRasterOverlay(SOURCE_SATELLITE, LAYER_SATELLITE, SATELLITE_TILE_URL, maxZoom = 19f, opacity = 1.0f)
-    addRasterOverlay(SOURCE_BIKE, LAYER_BIKE, BIKE_TILE_URL, maxZoom = 18f, opacity = 0.85f)
-    addRasterOverlay(SOURCE_TRANSIT, LAYER_TRANSIT, TRANSIT_TILE_URL, maxZoom = 18f, opacity = 0.90f)
+    addRasterOverlay(SOURCE_SATELLITE, LAYER_SATELLITE, SATELLITE_TILE_URL, maxZoom = 19f, opacity = 1.0f, attribution = SATELLITE_ATTRIBUTION)
+    addRasterOverlay(SOURCE_BIKE, LAYER_BIKE, BIKE_TILE_URL, maxZoom = 18f, opacity = 0.85f, attribution = BIKE_ATTRIBUTION)
+    addRasterOverlay(SOURCE_TRANSIT, LAYER_TRANSIT, TRANSIT_TILE_URL, maxZoom = 18f, opacity = 0.90f, attribution = TRANSIT_ATTRIBUTION)
 }
 
 private fun applyMapLayerMode(style: Style, mode: MapLayerMode, isNight: Boolean) {

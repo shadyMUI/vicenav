@@ -5,14 +5,23 @@ import com.vicemaps.vicenav.map.MvtLayer
 import com.vicemaps.vicenav.map.MvtReader
 import com.vicemaps.vicenav.routing.model.RouteResult
 import com.vicemaps.vicenav.routing.model.RouteStep
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
@@ -32,10 +41,30 @@ class OfflineRoutingException(message: String) : Exception(message)
 
 /**
  * Speed (km/h) of a road class for a travel mode, `null` when that mode may not use it.
- * Classes are the OpenMapTiles `transportation.class` values.
+ * Classes are the OpenMapTiles `transportation.class` values; `subclass` tells stairs, footways
+ * and pedestrian areas apart inside the class `path`.
  */
 internal object OfflineRoadProfile {
-    fun speedKmh(mode: TravelMode, roadClass: String, ramp: Boolean, footAllowed: Boolean, bikeAllowed: Boolean): Double? =
+    private val CLASSES =
+        listOf("motorway", "trunk", "primary", "secondary", "tertiary", "minor", "service", "track", "path")
+
+    /** Road class and ramp flag in one number, equal only for the same class and flag. */
+    fun kindOf(roadClass: String, ramp: Boolean): Int = CLASSES.indexOf(roadClass) * 2 + if (ramp) 1 else 0
+
+    fun isRamp(kind: Int): Boolean = kind and 1 == 1
+
+    /** Motorway or trunk road, ramps included. */
+    fun isMajor(kind: Int): Boolean = kind shr 1 in 0..1
+
+    fun speedKmh(
+        mode: TravelMode,
+        roadClass: String,
+        ramp: Boolean,
+        footAllowed: Boolean,
+        bikeAllowed: Boolean,
+        subclass: String? = null,
+        bikeDesignated: Boolean = false,
+    ): Double? =
         when (mode) {
             TravelMode.CAR -> when (roadClass) {
                 "motorway" -> if (ramp) 60.0 else 110.0
@@ -52,13 +81,23 @@ internal object OfflineRoadProfile {
                 "primary", "secondary", "tertiary" -> 18.0
                 "minor", "service" -> 16.0
                 "track" -> 12.0
-                "path" -> if (bikeAllowed) 14.0 else null
+                "path" -> when {
+                    !bikeAllowed -> null
+                    subclass == "steps" || subclass == "corridor" || subclass == "platform" -> null
+                    // Pushing the bike, unless cycling is explicitly allowed.
+                    (subclass == "footway" || subclass == "pedestrian") && !bikeDesignated -> 5.0
+                    else -> 14.0
+                }
                 else -> null
             }
             TravelMode.FOOT -> when (roadClass) {
                 "motorway", "trunk" -> null
                 "primary", "secondary", "tertiary", "minor", "service", "track" -> 4.8
-                "path" -> if (footAllowed) 4.8 else null
+                "path" -> when {
+                    !footAllowed -> null
+                    subclass == "steps" -> 2.5
+                    else -> 4.8
+                }
                 else -> null
             }
             TravelMode.TRANSIT -> null
@@ -74,8 +113,9 @@ internal object OfflineRoadProfile {
 /**
  * Road network built from the `transportation` layer of z14 OpenMapTiles vector tiles, in global
  * tile units (4096 per tile). Tiles drop junction vertices that lie on straight lines, so the
- * builder adds a node wherever two roads on the same level cross and joins dead-end road ends
- * lying on another road (within ~1.7 m); bridges and tunnels are never joined by crossing.
+ * builder adds a node wherever two roads on the same level cross and joins road ends lying on
+ * another road (within ~1.7 m); bridges and tunnels are never joined to what they cross. Roads cut
+ * at a tile border are stitched to their continuation in the neighbouring tile.
  */
 internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: Int = 14) {
     private val nodeIndex = HashMap<Long, Int>()
@@ -87,20 +127,28 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
     private val edgeMeters = DoubleList()
     private val edgeOneway = IntList() // 1 forward only, -1 backward only, 0 both
     private val edgeName = IntList()
+    private val edgeKind = IntList() // OfflineRoadProfile.kindOf
+    private val edgeRaised = IntList() // 1 on bridges and in tunnels
     private val names = ArrayList<String>().apply { add("") }
     private val nameIds = HashMap<String, Int>().apply { put("", 0) }
     private val pairNames = HashMap<Long, Int>()
     private val vertexNames = HashMap<Long, Int>()
+    private val borderNodes = HashMap<Long, MutableList<BorderNode>>()
+    private var currentTile = 0L
     private val scale = (TILE_UNITS shl zoom).toDouble()
 
+    /** [dx], [dy]: direction before clipping and rounding. */
     private class Segment(
         val ax: Int, val ay: Int, val bx: Int, val by: Int,
-        val aClipped: Boolean, val bClipped: Boolean,
+        val dx: Double, val dy: Double,
         val level: Int, val crossable: Boolean,
-        val seconds: Double, val oneway: Int,
+        val seconds: Double, val oneway: Int, val kind: Int,
     ) {
         val splits = ArrayList<Long>(0)
     }
+
+    /** End of [segment] on a border of [tile], [along] units from the origin of that border's axis. */
+    private class BorderNode(val node: Int, val along: Int, val tile: Long, val segment: Segment)
 
     /** Adds the roads of tile [x],[y]; [names] (optional) labels them. */
     fun addTile(x: Int, y: Int, transportation: MvtLayer?, names: MvtLayer?) {
@@ -109,20 +157,25 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
         val factor = TILE_UNITS.toDouble() / layer.extent
         val originX = x * TILE_UNITS
         val originY = y * TILE_UNITS
+        currentTile = key(x, y)
         val segments = ArrayList<Segment>()
-        val vertexUse = HashMap<Long, Int>()
-        val lineEnds = ArrayList<Long>()
+        val lineEnds = HashMap<Long, MutableSet<Int>>() // end -> levels of the lines ending there
         for (feature in layer.features) {
             if (feature.type != 2) continue
             val roadClass = feature.string("class") ?: continue
             if (feature.string("access") == "no") continue
+            val ramp = feature.int("ramp") == 1
+            val bicycle = feature.string("bicycle")
             val speed = OfflineRoadProfile.speedKmh(
                 mode = mode,
                 roadClass = roadClass,
-                ramp = feature.int("ramp") == 1,
+                ramp = ramp,
                 footAllowed = feature.string("foot") != "no",
-                bikeAllowed = feature.string("bicycle") != "no",
+                bikeAllowed = bicycle != "no",
+                subclass = feature.string("subclass"),
+                bikeDesignated = bicycle == "yes" || bicycle == "designated",
             ) ?: continue
+            val kind = OfflineRoadProfile.kindOf(roadClass, ramp)
             val brunnel = feature.string("brunnel")
             val level = (feature.int("layer") ?: 0) * 4 + when (brunnel) {
                 "bridge" -> 1
@@ -152,24 +205,20 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
                     segments.add(
                         Segment(
                             ax, ay, bx, by,
-                            aClipped = clipped[4] > 0.5, bClipped = clipped[5] > 0.5,
+                            dx = (part[2 * i + 2] - part[2 * i]) * factor,
+                            dy = (part[2 * i + 3] - part[2 * i + 1]) * factor,
                             level = level, crossable = crossable,
-                            seconds = meters / (speed / 3.6), oneway = oneway,
+                            seconds = meters / (speed / 3.6), oneway = oneway, kind = kind,
                         ),
                     )
-                    vertexUse.merge(key(ax, ay), 1, Int::plus)
-                    vertexUse.merge(key(bx, by), 1, Int::plus)
                 }
-                lineEnds.add(key(originX + (part[0] * factor).roundToInt(), originY + (part[1] * factor).roundToInt()))
-                lineEnds.add(
-                    key(
-                        originX + (part[2 * count - 2] * factor).roundToInt(),
-                        originY + (part[2 * count - 1] * factor).roundToInt(),
-                    ),
-                )
+                for (i in intArrayOf(0, count - 1)) {
+                    val end = key(originX + (part[2 * i] * factor).roundToInt(), originY + (part[2 * i + 1] * factor).roundToInt())
+                    lineEnds.getOrPut(end) { HashSet(2) }.add(level)
+                }
             }
         }
-        repairJunctions(segments, vertexUse, lineEnds)
+        repairJunctions(segments, lineEnds)
         for (segment in segments) addSegmentEdges(segment)
     }
 
@@ -192,8 +241,12 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
         }
     }
 
-    /** Splits segments at same-level crossings and at dead ends lying on another segment. */
-    private fun repairJunctions(segments: List<Segment>, vertexUse: Map<Long, Int>, lineEnds: List<Long>) {
+    /**
+     * Splits segments at same-level crossings and where the vertex of another road lies on them.
+     * [lineEnds] are joined within the tolerance, also to a bridge or tunnel when a line on that
+     * same level ends there; other vertices only when exactly on a road of the same level.
+     */
+    private fun repairJunctions(segments: List<Segment>, lineEnds: Map<Long, Set<Int>>) {
         if (segments.isEmpty()) return
         val grid = HashMap<Long, MutableList<Int>>()
         segments.forEachIndexed { index, s ->
@@ -218,17 +271,33 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
                 s2.splits.add(cross)
             }
         }
-        for (end in lineEnds.toSet()) {
-            if ((vertexUse[end] ?: 0) != 1) continue
-            val ex = (end ushr 32).toInt()
-            val ey = end.toInt()
-            for (cx in floorDiv(ex) - 1..floorDiv(ex) + 1) for (cy in floorDiv(ey) - 1..floorDiv(ey) + 1) {
+        val visited = HashMap<Long, Int>()
+        fun joinVertex(x: Int, y: Int, owner: Segment) {
+            val vertex = key(x, y)
+            val endLevels = lineEnds[vertex]
+            if (endLevels == null && !owner.crossable) return
+            val visit = if (endLevels != null) 0 else owner.level
+            if (visited.put(vertex, visit) == visit) return
+            val reach = JOIN_TOLERANCE_UNITS.toInt()
+            for (cx in floorDiv(x - reach)..floorDiv(x + reach)) for (cy in floorDiv(y - reach)..floorDiv(y + reach)) {
                 for (index in grid[cellKey(cx, cy)].orEmpty()) {
                     val s = segments[index]
-                    if ((s.ax == ex && s.ay == ey) || (s.bx == ex && s.by == ey)) continue
-                    if (isNear(ex, ey, s)) s.splits.add(end)
+                    if ((s.ax == x && s.ay == y) || (s.bx == x && s.by == y)) continue
+                    val allowed = if (endLevels != null) {
+                        s.crossable || s.level in endLevels
+                    } else {
+                        s.crossable && s.level == owner.level
+                    }
+                    if (!allowed) continue
+                    if (isNear(x, y, s, if (endLevels != null) JOIN_TOLERANCE_UNITS else ON_ROAD_TOLERANCE_UNITS)) {
+                        s.splits.add(vertex)
+                    }
                 }
             }
+        }
+        for (s in segments) {
+            joinVertex(s.ax, s.ay, s)
+            joinVertex(s.bx, s.by, s)
         }
     }
 
@@ -253,8 +322,8 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
             val py = p.toInt()
             val qx = (q ushr 32).toInt()
             val qy = q.toInt()
-            val from = nodeFor(px, py, snap = i == 0 && s.aClipped)
-            val to = nodeFor(qx, qy, snap = i == points.size - 2 && s.bClipped)
+            val from = nodeFor(px, py, s, isEnd = i == 0)
+            val to = nodeFor(qx, qy, s, isEnd = i == points.size - 2)
             if (from == to) continue
             val meters = metersBetween(px, py, qx, qy)
             edgeFrom.add(from)
@@ -263,22 +332,62 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
             edgeSeconds.add(s.seconds * meters / total)
             edgeOneway.add(s.oneway)
             edgeName.add(nameId)
+            edgeKind.add(s.kind)
+            edgeRaised.add(if (s.crossable) 0 else 1)
         }
     }
 
-    /** Node at a global point; clipped tile-border points snap to a neighbour within 1 unit. */
-    private fun nodeFor(x: Int, y: Int, snap: Boolean): Int {
-        nodeIndex[key(x, y)]?.let { return it }
-        if (snap) {
-            for (dx in -1..1) for (dy in -1..1) {
-                nodeIndex[key(x + dx, y + dy)]?.let { return it }
+    /** Node at a global point; the ends of [s] on a tile border join their continuation across it. */
+    private fun nodeFor(x: Int, y: Int, s: Segment, isEnd: Boolean): Int {
+        val onVertical = isEnd && x % TILE_UNITS == 0
+        val onHorizontal = isEnd && y % TILE_UNITS == 0
+        val node = nodeIndex[key(x, y)]
+            ?: (if (onVertical) acrossBorder(true, x, y, s) else null)
+            ?: (if (onHorizontal) acrossBorder(false, y, x, s) else null)
+            ?: nodeX.size.also { id ->
+                nodeX.add(x)
+                nodeY.add(y)
+                nodeIndex[key(x, y)] = id
+            }
+        if (onVertical) addBorderNode(true, x, y, node, s)
+        if (onHorizontal) addBorderNode(false, y, x, node, s)
+        return node
+    }
+
+    private fun addBorderNode(vertical: Boolean, line: Int, along: Int, node: Int, s: Segment) {
+        borderNodes.getOrPut(borderCell(vertical, line, floorDiv(along))) { ArrayList() }
+            .add(BorderNode(node, along, currentTile, s))
+    }
+
+    /**
+     * Nearest border node of another tile that continues [s]. Each tile cuts and rounds its own
+     * copy of a road, so at shallow angles the two cuts end some units apart along the border.
+     */
+    private fun acrossBorder(vertical: Boolean, line: Int, along: Int, s: Segment): Int? {
+        var node: Int? = null
+        var nearest = BORDER_REACH_UNITS + 1
+        for (cell in floorDiv(along - BORDER_REACH_UNITS)..floorDiv(along + BORDER_REACH_UNITS)) {
+            for (candidate in borderNodes[borderCell(vertical, line, cell)].orEmpty()) {
+                val distance = abs(candidate.along - along)
+                if (candidate.tile == currentTile || distance >= nearest) continue
+                if (!continues(candidate.segment, s, close = distance <= 1)) continue
+                node = candidate.node
+                nearest = distance
             }
         }
-        val id = nodeX.size
-        nodeX.add(x)
-        nodeY.add(y)
-        nodeIndex[key(x, y)] = id
-        return id
+        return node
+    }
+
+    /** Whether [a] and [b] can be the same road: never against a one-way; class and bearing unless [close]. */
+    private fun continues(a: Segment, b: Segment, close: Boolean): Boolean {
+        val lengths = sqrt((a.dx * a.dx + a.dy * a.dy) * (b.dx * b.dx + b.dy * b.dy))
+        if (lengths == 0.0) return close
+        var cosine = (a.dx * b.dx + a.dy * b.dy) / lengths
+        val directed = a.oneway != 0 && b.oneway != 0
+        if (directed && a.oneway != b.oneway) cosine = -cosine
+        if (!directed) cosine = abs(cosine)
+        if (close) return cosine > 0.0 || !directed
+        return a.kind == b.kind && (a.oneway == 0) == (b.oneway == 0) && cosine >= SAME_BEARING_COSINE
     }
 
     fun build(): RoadGraph {
@@ -312,7 +421,8 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
         return RoadGraph(
             lat, lon, degree, outCount, target, via,
             edgeSeconds.toArray(), edgeMeters.toArray(), edgeName.toArray(), names.toList(),
-            edgeFrom.toArray(), edgeTo.toArray(), edgeOneway.toArray(),
+            edgeFrom.toArray(), edgeTo.toArray(), edgeOneway.toArray(), edgeKind.toArray(),
+            edgeRaised.toArray(),
         )
     }
 
@@ -331,7 +441,7 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
         return key((s1.ax + t * (s1.bx - s1.ax)).roundToInt(), (s1.ay + t * (s1.by - s1.ay)).roundToInt())
     }
 
-    private fun isNear(ex: Int, ey: Int, s: Segment): Boolean {
+    private fun isNear(ex: Int, ey: Int, s: Segment, tolerance: Double): Boolean {
         val dx = (s.bx - s.ax).toDouble()
         val dy = (s.by - s.ay).toDouble()
         val lengthSq = dx * dx + dy * dy
@@ -340,17 +450,22 @@ internal class RoadGraphBuilder(private val mode: TravelMode, private val zoom: 
         if (t <= 0.0 || t >= 1.0) return false
         val px = s.ax + t * dx - ex
         val py = s.ay + t * dy - ey
-        return px * px + py * py <= JOIN_TOLERANCE_UNITS * JOIN_TOLERANCE_UNITS
+        return px * px + py * py <= tolerance * tolerance
     }
 
     companion object {
         const val TILE_UNITS = 4096
         private const val CELL_UNITS = 64
         private const val JOIN_TOLERANCE_UNITS = 4.0
+        private const val ON_ROAD_TOLERANCE_UNITS = 1.0
+        private const val BORDER_REACH_UNITS = 8
+        private const val SAME_BEARING_COSINE = 0.94 // about 20 degrees
 
         fun key(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
         private fun pairKey(a: Long, b: Long): Long = (min(a, b) * 31) xor max(a, b)
         private fun cellKey(cx: Int, cy: Int): Long = (cx.toLong() shl 32) or (cy.toLong() and 0xffffffffL)
+        private fun borderCell(vertical: Boolean, line: Int, cell: Int): Long =
+            cellKey(line / TILE_UNITS * 2 + (if (vertical) 0 else 1), cell)
         private fun floorDiv(v: Int): Int = Math.floorDiv(v, CELL_UNITS)
         private fun sq(v: Int): Long = v.toLong() * v
 
@@ -403,8 +518,32 @@ internal class RoadGraph(
     private val edgeFrom: IntArray = IntArray(0),
     private val edgeTo: IntArray = IntArray(0),
     private val edgeOneway: IntArray = IntArray(0),
+    private val edgeKind: IntArray = IntArray(0),
+    private val edgeRaised: IntArray = IntArray(0),
 ) {
     val size: Int get() = lat.size
+
+    /** Connected component of each node, ignoring one-ways. */
+    private val components: IntArray by lazy {
+        val parent = IntArray(size) { it }
+        fun root(node: Int): Int {
+            var n = node
+            while (parent[n] != n) {
+                parent[n] = parent[parent[n]]
+                n = parent[n]
+            }
+            return n
+        }
+        for (e in edgeFrom.indices) {
+            val a = root(edgeFrom[e])
+            val b = root(edgeTo[e])
+            if (a != b) parent[max(a, b)] = min(a, b)
+        }
+        IntArray(size) { root(it) }
+    }
+
+    /** Id of the connected piece of road network that [edge] belongs to. */
+    fun component(edge: Int): Int = components[edgeFrom[edge]]
 
     /**
      * A point projected on edge [edge] at fraction [t] from its start node.
@@ -421,7 +560,29 @@ internal class RoadGraph(
      * Nearest road positions to [point]: the closest edge plus others no more than
      * [SNAP_SLACK_METERS] farther (so a parallel road can be chosen, a distant one cannot).
      */
-    fun snap(point: GeoPoint, maxMeters: Double, count: Int = 4, slackMeters: Double = SNAP_SLACK_METERS): List<Snap> {
+    fun snap(point: GeoPoint, maxMeters: Double, count: Int = 4, slackMeters: Double = SNAP_SLACK_METERS): List<Snap> =
+        nearest(snapsWithin(point, maxMeters), count, slackMeters)
+
+    /**
+     * Like [snap], for each connected component with a road within [maxMeters]. Bridges and tunnels
+     * count only when they are the closest road; then the others must be within [slackMeters] of it,
+     * because from up there a road farther away cannot be reached.
+     */
+    fun snapByComponent(point: GeoPoint, maxMeters: Double, count: Int, slackMeters: Double): Map<Int, List<Snap>> {
+        val all = snapsWithin(point, maxMeters)
+        val closest = all.minByOrNull { it.meters } ?: return emptyMap()
+        val reach = if (isRaised(closest.edge)) closest.meters + slackMeters else maxMeters
+        return all.filter { it.meters <= reach && (!isRaised(it.edge) || it.meters <= closest.meters + SNAP_SLACK_METERS) }
+            .groupBy { component(it.edge) }
+            .mapValues { (_, snaps) -> nearest(snaps, count, slackMeters) }
+    }
+
+    private fun nearest(snaps: List<Snap>, count: Int, slackMeters: Double): List<Snap> {
+        val best = snaps.minOfOrNull { it.meters } ?: return emptyList()
+        return snaps.filter { it.meters <= best + slackMeters }.sortedBy { it.meters }.take(count)
+    }
+
+    private fun snapsWithin(point: GeoPoint, maxMeters: Double): List<Snap> {
         val cosLat = cos(Math.toRadians(point.lat))
         val snaps = ArrayList<Snap>()
         for (e in edgeFrom.indices) {
@@ -442,25 +603,41 @@ internal class RoadGraph(
                 snaps.add(Snap(e, t, d, GeoPoint(lat[a] + (lat[b] - lat[a]) * t, lon[a] + (lon[b] - lon[a]) * t)))
             }
         }
-        val best = snaps.minOfOrNull { it.meters } ?: return emptyList()
-        return snaps.filter { it.meters <= best + slackMeters }.sortedBy { it.meters }.take(count)
+        return snaps
     }
 
     fun point(node: Int) = GeoPoint(lat[node], lon[node])
 
-    /** Up to [count] nodes nearest [point] within [maxMeters], with their distance. */
-    fun nearestNodes(point: GeoPoint, count: Int, maxMeters: Double): List<Pair<Int, Double>> {
-        val cosLat = cos(Math.toRadians(point.lat))
-        val candidates = ArrayList<Pair<Int, Double>>()
-        for (i in 0 until size) {
-            if (degree[i] == 0) continue
-            val dy = (lat[i] - point.lat) * 111_320.0
-            val dx = (lon[i] - point.lon) * 111_320.0 * cosLat
-            val d = sqrt(dx * dx + dy * dy)
-            if (d <= maxMeters) candidates.add(i to d)
+    /**
+     * Edges that can be taken out of [node] besides [inEdge] and [outEdge], skipping duplicates
+     * of those two (the same road can appear twice in the tiles).
+     */
+    fun otherExits(node: Int, inEdge: Int, outEdge: Int): List<Int> {
+        val back = otherEnd(inEdge, node)
+        val ahead = otherEnd(outEdge, node)
+        val exits = ArrayList<Int>(2)
+        for (slot in offsets[node] until offsets[node + 1]) {
+            val edge = viaEdge[slot]
+            if (edge != inEdge && edge != outEdge && targets[slot] != back && targets[slot] != ahead) exits.add(edge)
         }
-        return candidates.sortedBy { it.second }.take(count)
+        return exits
     }
+
+    /** Point reached after about [meters] leaving [node] by [edge], as far as the road does not split. */
+    fun pointAlong(node: Int, edge: Int, meters: Double): GeoPoint {
+        var via = edge
+        var at = otherEnd(edge, node)
+        var walked = edgeMeters[edge]
+        while (walked < meters && degree[at] == 2) {
+            val slot = (offsets[at] until offsets[at + 1]).firstOrNull { viaEdge[it] != via } ?: break
+            via = viaEdge[slot]
+            at = targets[slot]
+            walked += edgeMeters[via]
+        }
+        return point(at)
+    }
+
+    private fun otherEnd(edge: Int, node: Int): Int = if (edgeFrom[edge] == node) edgeTo[edge] else edgeFrom[edge]
 
     class Path(val nodes: IntArray, val edges: IntArray, val seconds: Double)
 
@@ -468,14 +645,17 @@ internal class RoadGraph(
     fun shortestPath(sources: Map<Int, Double>, targets: Map<Int, Double>, maxSpeedKmh: Double): Path? {
         if (sources.isEmpty() || targets.isEmpty()) return null
         val goal = targets.keys.first().let(::point)
+        // The estimate must hold for the target nearest to a node, not only for this one.
+        val spread = targets.keys.maxOf { point(it).distanceTo(goal) }
         val maxSpeed = maxSpeedKmh / 3.6
+        fun estimate(node: Int): Double = max(0.0, point(node).distanceTo(goal) - spread) / maxSpeed
         val best = DoubleArray(size) { Double.MAX_VALUE }
         val prevNode = IntArray(size) { -1 }
         val prevEdge = IntArray(size) { -1 }
         val queue = PriorityQueue<DoubleArray>(compareBy { it[0] })
         for ((node, cost) in sources) {
             best[node] = cost
-            queue.add(doubleArrayOf(cost + point(node).distanceTo(goal) / maxSpeed, node.toDouble(), cost))
+            queue.add(doubleArrayOf(cost + estimate(node), node.toDouble(), cost))
         }
         var reached = -1
         var reachedCost = Double.MAX_VALUE
@@ -498,7 +678,7 @@ internal class RoadGraph(
                     best[next] = nextCost
                     prevNode[next] = node
                     prevEdge[next] = viaEdge[slot]
-                    queue.add(doubleArrayOf(nextCost + point(next).distanceTo(goal) / maxSpeed, next.toDouble(), nextCost))
+                    queue.add(doubleArrayOf(nextCost + estimate(next), next.toDouble(), nextCost))
                 }
             }
         }
@@ -525,19 +705,37 @@ internal class RoadGraph(
     fun edgeMeters(edge: Int): Double = edgeMeters[edge]
     fun edgeSeconds(edge: Int): Double = edgeSeconds[edge]
     fun edgeName(edge: Int): String = names[edgeName[edge]]
+    fun edgeKind(edge: Int): Int = edgeKind.getOrElse(edge) { 0 }
+
+    /** On a bridge or in a tunnel: it cannot be left or entered halfway. */
+    fun isRaised(edge: Int): Boolean = edgeRaised.getOrElse(edge) { 0 } == 1
 }
 
 /**
  * Turn-by-turn routing without network on the roads of the map tiles already on the phone
  * (areas seen on the map or downloaded as offline maps). Each leg loads the z14 tiles of a
  * corridor around the straight line, builds a [RoadGraph] and runs A*; maneuvers are generated
- * at junctions where the road turns or changes name. Approximate: no turn restrictions and no
+ * at junctions where the road turns, divides or changes name. Approximate: no turn restrictions and no
  * live speeds. Used only when the online routers cannot be reached.
+ *
+ * @param fetchTile reads a tile, from the network when it is not on the phone
+ * @param cachedTile reads a tile only from the phone. When given, all tiles are first looked for
+ *   there and the network is tried only for the missing ones, for at most [networkBudgetMillis]
+ *   per route and until [MAX_NETWORK_FAILURES] requests in a row fail
  */
 class OfflineRouter(
     private val fetchTile: suspend (z: Int, x: Int, y: Int) -> ByteArray?,
+    private val cachedTile: (suspend (z: Int, x: Int, y: Int) -> ByteArray?)? = null,
+    private val networkBudgetMillis: Long = 5_000L,
 ) {
-    private val gate = Semaphore(4)
+    private val gate = Semaphore(PARALLEL_TILES)
+
+    internal class LoadedTile(val x: Int, val y: Int, val layers: Map<String, MvtLayer>)
+
+    /** What is left of the network allowance of one route, shared by its legs. */
+    internal class NetworkBudget(var millis: Long) {
+        val failures = AtomicInteger()
+    }
 
     suspend fun route(
         start: GeoPoint,
@@ -550,54 +748,121 @@ class OfflineRouter(
             throw OfflineRoutingException("I mezzi pubblici non sono disponibili senza connessione")
         }
         val stops = listOf(start) + waypoints + destination
-        val legs = stops.zipWithNext().map { (from, to) -> routeLeg(from, to, mode) }
+        val budget = NetworkBudget(networkBudgetMillis)
+        val legs = stops.zipWithNext().map { (from, to) -> routeLeg(from, to, mode, budget) }
         return withContext(Dispatchers.Default) { assemble(legs, destinationName) }
     }
 
     internal class Leg(val points: List<GeoPoint>, val steps: List<RouteStep>, val meters: Double, val seconds: Double)
 
-    private suspend fun routeLeg(from: GeoPoint, to: GeoPoint, mode: TravelMode): Leg {
+    private suspend fun routeLeg(from: GeoPoint, to: GeoPoint, mode: TravelMode, budget: NetworkBudget): Leg {
         val straight = from.distanceTo(to)
         if (straight > MAX_LEG_METERS) {
             throw OfflineRoutingException("Senza connessione si possono calcolare percorsi fino a 60 km")
         }
-        val tiles = corridorTiles(from, to)
-        val loaded = coroutineScope {
-            tiles.map { (x, y) ->
-                async {
-                    gate.withPermit {
-                        val bytes = runCatching { fetchTile(ZOOM, x, y) }.getOrNull() ?: return@withPermit null
-                        withContext(Dispatchers.Default) {
-                            runCatching { Triple(x, y, MvtReader.read(bytes, LAYERS)) }.getOrNull()
-                        }
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
+        val loaded = loadTiles(corridorTiles(from, to), budget)
         if (loaded.isEmpty()) throw OfflineRoutingException("Mappa di questa zona non disponibile offline")
         return withContext(Dispatchers.Default) {
             val builder = RoadGraphBuilder(mode, ZOOM)
-            for ((x, y, layers) in loaded) builder.addTile(x, y, layers["transportation"], layers["transportation_name"])
+            for (tile in loaded) {
+                builder.addTile(tile.x, tile.y, tile.layers["transportation"], tile.layers["transportation_name"])
+            }
             legOn(builder.build(), from, to, mode)
         }
     }
 
-    internal fun legOn(graph: RoadGraph, from: GeoPoint, to: GeoPoint, mode: TravelMode): Leg =
-        try {
-            legOn(graph, from, to, mode, slack = RoadGraph.SNAP_SLACK_METERS, count = 4)
-        } catch (notFound: OfflineRoutingException) {
-            // The closest road piece may be an isolated fragment (a footway in a courtyard...):
-            // try again from a few more roads nearby, still preferring the closest.
-            if (notFound.message != NOT_FOUND) throw notFound
-            legOn(graph, from, to, mode, slack = WIDE_SNAP_SLACK_METERS, count = 16)
+    /** Tiles that can be read, in the order of [tiles]. */
+    internal suspend fun loadTiles(tiles: List<Pair<Int, Int>>, budget: NetworkBudget): List<LoadedTile> {
+        val read = cachedTile ?: fetchTile
+        val found = coroutineScope {
+            tiles.map { (x, y) -> async { gate.withPermit { readTile(read, x, y) } } }.awaitAll()
         }
+        if (cachedTile == null) return found.filterNotNull()
+        val missing = tiles.filterIndexed { index, _ -> found[index] == null }
+        val downloaded = downloadTiles(missing, budget)
+        return tiles.mapIndexedNotNull { index, tile -> found[index] ?: downloaded[tile] }
+    }
 
-    private fun legOn(graph: RoadGraph, from: GeoPoint, to: GeoPoint, mode: TravelMode, slack: Double, count: Int): Leg {
-        val startSnaps = graph.snap(from, SNAP_METERS, count, slack)
-        val endSnaps = graph.snap(to, SNAP_METERS, count, slack)
+    private suspend fun downloadTiles(tiles: List<Pair<Int, Int>>, budget: NetworkBudget): Map<Pair<Int, Int>, LoadedTile> {
+        if (tiles.isEmpty() || budget.millis <= 0L || budget.failures.get() >= MAX_NETWORK_FAILURES) return emptyMap()
+        val loaded = ConcurrentHashMap<Pair<Int, Int>, LoadedTile>()
+        val slots = Semaphore(PARALLEL_TILES)
+        val started = System.nanoTime()
+        // Not a child of the caller: a blocking request that ignores cancellation must not keep
+        // the route waiting after the budget is over.
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        try {
+            withTimeoutOrNull(budget.millis) {
+                tiles.map { tile ->
+                    scope.launch {
+                        slots.withPermit {
+                            if (budget.failures.get() < MAX_NETWORK_FAILURES) {
+                                val result = readTile(fetchTile, tile.first, tile.second)
+                                if (result == null) {
+                                    budget.failures.incrementAndGet()
+                                } else {
+                                    loaded[tile] = result
+                                    budget.failures.set(0)
+                                }
+                            }
+                        }
+                    }
+                }.joinAll()
+            }
+        } finally {
+            scope.cancel()
+            budget.millis -= (System.nanoTime() - started) / 1_000_000L
+        }
+        return HashMap(loaded)
+    }
+
+    private suspend fun readTile(read: suspend (Int, Int, Int) -> ByteArray?, x: Int, y: Int): LoadedTile? {
+        val bytes = try {
+            read(ZOOM, x, y)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            runCatching { LoadedTile(x, y, MvtReader.read(bytes, LAYERS)) }.getOrNull()
+        }
+    }
+
+    internal fun legOn(graph: RoadGraph, from: GeoPoint, to: GeoPoint, mode: TravelMode): Leg {
+        val startSnaps = graph.snap(from, SNAP_METERS)
+        val endSnaps = graph.snap(to, SNAP_METERS)
         if (startSnaps.isEmpty()) throw OfflineRoutingException("Nessuna strada vicino alla partenza nelle mappe offline")
         if (endSnaps.isEmpty()) throw OfflineRoutingException("Nessuna strada vicino alla destinazione nelle mappe offline")
+        val connected = startSnaps.any { a -> endSnaps.any { b -> graph.component(a.edge) == graph.component(b.edge) } }
+        val leg = if (connected) legBetween(graph, from, to, mode, startSnaps, endSnaps) else null
+        return leg ?: wideLegOn(graph, from, to, mode) ?: throw OfflineRoutingException(NOT_FOUND)
+    }
 
+    /**
+     * The closest road pieces may belong to an isolated fragment (a courtyard, a private car
+     * park...): tries every piece of network that passes near both the start and the end.
+     */
+    private fun wideLegOn(graph: RoadGraph, from: GeoPoint, to: GeoPoint, mode: TravelMode): Leg? {
+        val starts = graph.snapByComponent(from, SNAP_METERS, WIDE_SNAP_COUNT, WIDE_SNAP_SLACK_METERS)
+        val ends = graph.snapByComponent(to, SNAP_METERS, WIDE_SNAP_COUNT, WIDE_SNAP_SLACK_METERS)
+        val shared = starts.keys.filter { it in ends }
+        return legBetween(
+            graph, from, to, mode,
+            shared.flatMap { starts.getValue(it) },
+            shared.flatMap { ends.getValue(it) },
+        )
+    }
+
+    /** Fastest leg between any of [startSnaps] and any of [endSnaps], `null` when there is none. */
+    private fun legBetween(
+        graph: RoadGraph,
+        from: GeoPoint,
+        to: GeoPoint,
+        mode: TravelMode,
+        startSnaps: List<RoadGraph.Snap>,
+        endSnaps: List<RoadGraph.Snap>,
+    ): Leg? {
         // Entering the network: from the projection along the edge to one of its ends.
         val sources = HashMap<Int, Double>()
         val entry = HashMap<Int, Pair<RoadGraph.Snap, Double>>() // node -> (snap, seconds on the edge)
@@ -635,33 +900,36 @@ class OfflineRouter(
                     listOf(from, a.point, b.point, to),
                     listOf(a.meters / OFF_ROAD_SPEED, directSeconds - (a.meters + b.meters) / OFF_ROAD_SPEED, b.meters / OFF_ROAD_SPEED),
                     listOf("", graph.edgeName(a.edge), ""),
-                    IntArray(4),
+                    intArrayOf(-1, a.edge, -1),
+                    intArrayOf(-1, -1, -1, -1),
                 )
             }
         }
-        path ?: throw OfflineRoutingException(NOT_FOUND)
+        if (path == null) return null
 
         val (startSnap, startEdgeSeconds) = entry.getValue(path.nodes.first())
         val (endSnap, endEdgeSeconds) = exit.getValue(path.nodes.last())
         val points = ArrayList<GeoPoint>()
         val seconds = ArrayList<Double>()
         val names = ArrayList<String>()
-        val degrees = ArrayList<Int>()
-        points.add(from); degrees.add(0)
-        seconds.add(startSnap.meters / OFF_ROAD_SPEED); names.add(graph.edgeName(startSnap.edge))
-        points.add(startSnap.point); degrees.add(0)
-        seconds.add(startEdgeSeconds); names.add(graph.edgeName(startSnap.edge))
+        val edges = ArrayList<Int>()
+        val nodes = ArrayList<Int>()
+        points.add(from); nodes.add(-1)
+        seconds.add(startSnap.meters / OFF_ROAD_SPEED); names.add(graph.edgeName(startSnap.edge)); edges.add(-1)
+        points.add(startSnap.point); nodes.add(-1)
+        seconds.add(startEdgeSeconds); names.add(graph.edgeName(startSnap.edge)); edges.add(startSnap.edge)
         path.nodes.forEachIndexed { k, node ->
-            points.add(graph.point(node)); degrees.add(graph.degree[node])
+            points.add(graph.point(node)); nodes.add(node)
             if (k < path.edges.size) {
-                seconds.add(graph.edgeSeconds(path.edges[k])); names.add(graph.edgeName(path.edges[k]))
+                val edge = path.edges[k]
+                seconds.add(graph.edgeSeconds(edge)); names.add(graph.edgeName(edge)); edges.add(edge)
             }
         }
-        seconds.add(endEdgeSeconds); names.add(graph.edgeName(endSnap.edge))
-        points.add(endSnap.point); degrees.add(0)
-        seconds.add(endSnap.meters / OFF_ROAD_SPEED); names.add("")
-        points.add(to); degrees.add(0)
-        return polylineLeg(graph, points, seconds, names, degrees.toIntArray())
+        seconds.add(endEdgeSeconds); names.add(graph.edgeName(endSnap.edge)); edges.add(endSnap.edge)
+        points.add(endSnap.point); nodes.add(-1)
+        seconds.add(endSnap.meters / OFF_ROAD_SPEED); names.add(""); edges.add(-1)
+        points.add(to); nodes.add(-1)
+        return polylineLeg(graph, points, seconds, names, edges.toIntArray(), nodes.toIntArray())
     }
 
     private fun offer(
@@ -680,40 +948,49 @@ class OfflineRouter(
     }
 
     /**
-     * Turns a polyline into a leg: [segmentSeconds] / [segmentNames] describe the segment leaving
-     * each point; [degrees] is the junction degree of each point (0 when not a graph node).
-     * Zero-length segments are dropped; maneuvers are placed at junctions only.
+     * Turns a polyline into a leg: [segmentSeconds] / [segmentNames] / [segmentEdges] describe the
+     * segment leaving each point (edge -1 off the road); [pointNodes] is the graph node of each
+     * point, or -1. The first and last segments are the way from the start to the road and from
+     * the road to the end. Zero-length segments are dropped; maneuvers are placed at junctions only.
      */
     private fun polylineLeg(
         graph: RoadGraph,
         rawPoints: List<GeoPoint>,
         segmentSeconds: List<Double>,
         segmentNames: List<String>,
-        degrees: IntArray,
+        segmentEdges: IntArray,
+        pointNodes: IntArray,
     ): Leg {
         val points = ArrayList<GeoPoint>()
         val seconds = ArrayList<Double>()
         val names = ArrayList<String>()
-        val degree = ArrayList<Int>()
+        val edges = ArrayList<Int>()
+        val nodes = ArrayList<Int>()
+        var firstRoad = 0
+        var lastRoad = 0
         for (i in rawPoints.indices) {
             if (points.isNotEmpty() && points.last().distanceTo(rawPoints[i]) < 0.05) {
-                // Same spot: merge, keeping the junction degree and the time of both segments.
-                degree[degree.lastIndex] = max(degree.last(), degrees[i])
+                // Same spot: merge, keeping the junction and the time of both segments.
+                if (pointNodes[i] >= 0) nodes[nodes.lastIndex] = pointNodes[i]
                 if (i < segmentSeconds.size) {
                     seconds[seconds.lastIndex] = seconds.last() + segmentSeconds[i]
                     names[names.lastIndex] = segmentNames[i]
+                    edges[edges.lastIndex] = segmentEdges[i]
                 }
-                continue
+            } else {
+                points.add(rawPoints[i])
+                nodes.add(pointNodes[i])
+                if (i < segmentSeconds.size) {
+                    seconds.add(segmentSeconds[i])
+                    names.add(segmentNames[i])
+                    edges.add(segmentEdges[i])
+                }
             }
-            points.add(rawPoints[i])
-            degree.add(degrees[i])
-            if (i < segmentSeconds.size) {
-                seconds.add(segmentSeconds[i])
-                names.add(segmentNames[i])
-            }
+            if (i == 1) firstRoad = points.lastIndex
+            if (i == rawPoints.lastIndex - 1) lastRoad = points.lastIndex
         }
         if (points.size < 2) points.add(rawPoints.last())
-        while (seconds.size < points.size - 1) { seconds.add(0.0); names.add("") }
+        while (seconds.size < points.size - 1) { seconds.add(0.0); names.add(""); edges.add(-1) }
         val cumulative = DoubleArray(points.size)
         for (i in 1 until points.size) cumulative[i] = cumulative[i - 1] + points[i - 1].distanceTo(points[i])
 
@@ -730,30 +1007,54 @@ class OfflineRouter(
         data class Maneuver(val pointIndex: Int, val type: String, val modifier: String?)
         val maneuvers = mutableListOf(Maneuver(0, "depart", null))
         var currentRoad = roadAhead(0)
-        for (i in 1 until points.size - 1) {
+        // Only between the two points where the route touches the road: the lines from the start
+        // and to the end are not roads, so they make no turn.
+        for (i in firstRoad + 1 until lastRoad) {
             names.getOrNull(i - 1)?.takeIf { it.isNotEmpty() }?.let { currentRoad = it }
-            if (degree[i] < 3) continue
+            val node = nodes[i]
+            if (node < 0 || graph.degree[node] < 3) continue
             if (cumulative.last() - cumulative[i] < MIN_STEP_METERS) continue
-            val turn = turnAngle(points, cumulative, i)
+            val inBearing = bearing(points[spanBefore(cumulative, i, firstRoad)], points[i])
+            val outBearing = bearing(points[i], points[spanAfter(cumulative, i, lastRoad)])
+            val turn = angleBetween(inBearing, outBearing)
             val nameOut = roadAhead(i)
-            val sinceLast = cumulative[i] - cumulative[maneuvers.last().pointIndex]
+            val previous = maneuvers.last()
+            val tooClose = cumulative[i] - cumulative[previous.pointIndex] < MIN_STEP_METERS
+            val split = splitManeuver(
+                graph, node, edges[i - 1], edges[i], inBearing, outBearing,
+                keepsName = nameOut.isNotEmpty() && nameOut == currentRoad,
+            )
             when {
+                split != null -> {
+                    val maneuver = Maneuver(i, split.first, split.second)
+                    if (tooClose && previous.type == "new name") {
+                        maneuvers[maneuvers.lastIndex] = maneuver
+                    } else if (!tooClose || previous.type == "depart") {
+                        maneuvers.add(maneuver)
+                    }
+                    if (nameOut.isNotEmpty()) currentRoad = nameOut
+                }
                 abs(turn) >= TURN_DEGREES -> {
-                    val previous = maneuvers.last()
-                    if (sinceLast < MIN_STEP_METERS && previous.type == "turn") {
+                    if (tooClose && previous.type == "turn") {
                         // Two bends at one complex junction: one maneuver with the overall turn.
-                        val overall = bearingDelta(points, cumulative, previous.pointIndex, i)
+                        val before = previous.pointIndex
+                        val overall = angleBetween(
+                            bearing(points[spanBefore(cumulative, before, firstRoad)], points[before]),
+                            outBearing,
+                        )
                         maneuvers[maneuvers.lastIndex] = if (abs(overall) >= TURN_DEGREES) {
                             previous.copy(modifier = modifierFor(overall))
                         } else {
                             Maneuver(previous.pointIndex, "new name", "straight")
                         }
-                    } else if (sinceLast >= MIN_STEP_METERS) {
+                    } else if (tooClose && previous.type == "new name") {
+                        maneuvers[maneuvers.lastIndex] = Maneuver(i, "turn", modifierFor(turn))
+                    } else {
                         maneuvers.add(Maneuver(i, "turn", modifierFor(turn)))
                     }
                     if (nameOut.isNotEmpty()) currentRoad = nameOut
                 }
-                nameOut.isNotEmpty() && nameOut != currentRoad && sinceLast >= MIN_STEP_METERS -> {
+                nameOut.isNotEmpty() && nameOut != currentRoad && !tooClose -> {
                     maneuvers.add(Maneuver(i, "new name", "straight"))
                     currentRoad = nameOut
                 }
@@ -782,30 +1083,63 @@ class OfflineRouter(
         return Leg(points, steps, cumulative.last(), seconds.sum())
     }
 
-    /** Turn between the road entering [from] and the road leaving [to] (for merged maneuvers). */
-    private fun bearingDelta(points: List<GeoPoint>, cumulative: DoubleArray, from: Int, to: Int): Double {
-        var before = from - 1
-        while (before > 0 && cumulative[from] - cumulative[before] < BEARING_SPAN_METERS) before--
-        var after = to + 1
-        while (after < points.lastIndex && cumulative[after] - cumulative[to] < BEARING_SPAN_METERS) after++
-        var delta = bearing(points[to], points[after.coerceAtMost(points.lastIndex)]) - bearing(points[before.coerceAtLeast(0)], points[from])
-        while (delta > 180) delta -= 360
-        while (delta <= -180) delta += 360
-        return delta
+    /**
+     * Maneuver type and modifier where the road divides at a shallow angle, `null` when there is
+     * nothing to say: "off ramp" when [outEdge] is a ramp left from a road that is not, "fork" when
+     * another road of the same class leaves within [FORK_DEGREES] and the route does not simply
+     * keep its road. Passing an exit without taking it gives nothing.
+     */
+    private fun splitManeuver(
+        graph: RoadGraph,
+        node: Int,
+        inEdge: Int,
+        outEdge: Int,
+        inBearing: Double,
+        outBearing: Double,
+        keepsName: Boolean,
+    ): Pair<String, String>? {
+        if (inEdge < 0 || outEdge < 0) return null
+        val exits = graph.otherExits(node, inEdge, outEdge)
+        if (exits.isEmpty()) return null
+        val here = graph.point(node)
+        fun bearingOf(edge: Int) = bearing(here, graph.pointAlong(node, edge, BEARING_SPAN_METERS))
+        val inKind = graph.edgeKind(inEdge)
+        val outKind = graph.edgeKind(outEdge)
+        val turn = angleBetween(inBearing, outBearing)
+        // A sharp turn from an ordinary road into a ramp is better told as a turn.
+        val sharp = abs(turn) >= TURN_DEGREES
+        if (OfflineRoadProfile.isRamp(outKind) && !OfflineRoadProfile.isRamp(inKind)) {
+            if (sharp && !OfflineRoadProfile.isMajor(inKind)) return null
+            val main = exits.map(::bearingOf).minByOrNull { abs(angleBetween(inBearing, it)) } ?: inBearing
+            return "off ramp" to if (angleBetween(main, outBearing) >= 0) "slight right" else "slight left"
+        }
+        if (sharp || keepsName) return null
+        val rivals = exits.filter { graph.edgeKind(it) == outKind }.map(::bearingOf)
+            .filter { abs(angleBetween(it, outBearing)) in MIN_FORK_DEGREES..FORK_DEGREES }
+        if (rivals.isEmpty()) return null
+        // Straight on while the others clearly bend away: no choice to explain, except on ramps.
+        val obvious = abs(turn) <= STRAIGHT_DEGREES && rivals.all { abs(angleBetween(inBearing, it)) >= 2 * STRAIGHT_DEGREES }
+        if (obvious && !OfflineRoadProfile.isRamp(outKind)) return null
+        val sides = rivals.map { angleBetween(it, outBearing) }
+        return "fork" to when {
+            sides.all { it > 0 } -> "slight right"
+            sides.all { it < 0 } -> "slight left"
+            else -> "straight"
+        }
     }
 
-    /** Signed turn at point [i] in degrees (positive = right), using ~25 m before and after. */
-    private fun turnAngle(points: List<GeoPoint>, cumulative: DoubleArray, i: Int): Double {
+    /** Point ~25 m before [i], not before [first]: from there the road's bearing is measured. */
+    private fun spanBefore(cumulative: DoubleArray, i: Int, first: Int): Int {
         var before = i - 1
-        while (before > 0 && cumulative[i] - cumulative[before] < BEARING_SPAN_METERS) before--
+        while (before > first && cumulative[i] - cumulative[before] < BEARING_SPAN_METERS) before--
+        return before
+    }
+
+    /** Point ~25 m after [i], not after [last]. */
+    private fun spanAfter(cumulative: DoubleArray, i: Int, last: Int): Int {
         var after = i + 1
-        while (after < points.lastIndex && cumulative[after] - cumulative[i] < BEARING_SPAN_METERS) after++
-        val inBearing = bearing(points[before], points[i])
-        val outBearing = bearing(points[i], points[after])
-        var delta = outBearing - inBearing
-        while (delta > 180) delta -= 360
-        while (delta <= -180) delta += 360
-        return delta
+        while (after < last && cumulative[after] - cumulative[i] < BEARING_SPAN_METERS) after++
+        return after
     }
 
     internal fun assemble(legs: List<Leg>, destinationName: String): RouteResult {
@@ -818,7 +1152,16 @@ class OfflineRouter(
             leg.steps.forEachIndexed { stepIndex, step ->
                 val isLegEnd = step.maneuverType == "arrive"
                 val isLastLeg = legIndex == legs.lastIndex
-                if (step.maneuverType == "depart" && legIndex > 0) return@forEachIndexed
+                if (step.maneuverType == "depart" && legIndex > 0) {
+                    // The stop itself stands for the way to the next maneuver.
+                    steps.lastOrNull()?.let { stop ->
+                        steps[steps.lastIndex] = stop.copy(
+                            distanceMeters = stop.distanceMeters + step.distanceMeters,
+                            durationSeconds = stop.durationSeconds + step.durationSeconds,
+                        )
+                    }
+                    return@forEachIndexed
+                }
                 steps.add(
                     step.copy(
                         index = steps.size,
@@ -850,9 +1193,15 @@ class OfflineRouter(
         private const val MIN_STEP_METERS = 25.0
         private const val LOOKAHEAD_NAME_METERS = 120.0
         private const val WIDE_SNAP_SLACK_METERS = 150.0
+        private const val WIDE_SNAP_COUNT = 16
+        private const val PARALLEL_TILES = 4
+        internal const val MAX_NETWORK_FAILURES = 3
         private const val NOT_FOUND = "Percorso non trovato nelle mappe offline"
         private const val TURN_DEGREES = 35.0
         private const val BEARING_SPAN_METERS = 25.0
+        private const val FORK_DEGREES = 35.0
+        private const val MIN_FORK_DEGREES = 2.0
+        private const val STRAIGHT_DEGREES = 10.0
         private val LAYERS = setOf("transportation", "transportation_name")
 
         internal fun modifierFor(turn: Double): String {
@@ -862,6 +1211,14 @@ class OfflineRouter(
                 abs(turn) < 135 -> side
                 else -> "sharp $side"
             }
+        }
+
+        /** Signed turn from bearing [from] to bearing [to] in degrees (positive = right). */
+        private fun angleBetween(from: Double, to: Double): Double {
+            var delta = to - from
+            while (delta > 180) delta -= 360
+            while (delta <= -180) delta += 360
+            return delta
         }
 
         internal fun bearing(a: GeoPoint, b: GeoPoint): Double {

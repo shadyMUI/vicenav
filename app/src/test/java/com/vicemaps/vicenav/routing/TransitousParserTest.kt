@@ -131,6 +131,32 @@ class TransitousParserTest {
     }
 
     @Test
+    fun `waits between legs count in the steps and in the remaining time`() {
+        fun leg(mode: String, start: String, end: String, seconds: Int) = """
+            {"mode":"$mode","duration":$seconds,"startTime":"$start","endTime":"$end","routeShortName":"$mode",
+             "from":{"name":"A","lat":45.46,"lon":9.19},"to":{"name":"B","lat":45.47,"lon":9.20}}
+        """.trimIndent()
+        val legs = listOf(
+            leg("WALK", "2026-12-18T10:00:00Z", "2026-12-18T10:05:00Z", 300),
+            leg("BUS", "2026-12-18T10:15:00Z", "2026-12-18T10:30:00Z", 900), // 10 min wait before
+            leg("SUBWAY", "2026-12-18T10:40:00Z", "2026-12-18T10:50:00Z", 600), // and again
+        )
+        val body = """
+            {"itineraries":[{"duration":3000,"startTime":"2026-12-18T10:00:00Z","endTime":"2026-12-18T10:50:00Z",
+             "legs":[${legs.joinToString(",")}]}]}
+        """.trimIndent()
+        val route = TransitousParser.parseAll(body).single()
+
+        assertEquals(listOf(0.0, 900.0, 1_500.0, 600.0, 0.0), route.steps.map { it.durationSeconds })
+        assertEquals(route.totalDurationSeconds, route.steps.sumOf { it.durationSeconds }, 1e-9)
+        val departure = java.time.Instant.parse("2026-12-18T10:00:00Z").toEpochMilli()
+        assertEquals(departure, route.departureEpochMillis)
+        assertEquals(2_400.0, route.remainingSeconds(departure + 600_000L, estimated = 1.0), 1e-9)
+        assertEquals(0.0, route.remainingSeconds(departure + 9_000_000L, estimated = 1.0), 1e-9)
+        assertEquals(42.0, route.copy(arrivalEpochMillis = null).remainingSeconds(departure, estimated = 42.0), 1e-9)
+    }
+
+    @Test
     fun `empty itineraries are reported as routing error`() {
         val error = assertThrows(RoutingException::class.java) {
             TransitousParser.parseAll("""{"itineraries":[]}""")

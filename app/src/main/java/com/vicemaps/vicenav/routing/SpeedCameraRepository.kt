@@ -41,9 +41,19 @@ class SpeedCameraRepository(
 ) {
     private val boxCache = ConcurrentHashMap<String, List<SpeedCamera>>()
 
-    suspend fun camerasAlong(route: List<GeoPoint>): List<SpeedCamera> {
+    /**
+     * Cameras along [route], nearest first. The boxes are fetched from the start of the route and
+     * [onPartial] receives all the cameras known so far each time a box adds some, so the first
+     * kilometres are covered at once instead of after the whole route has been fetched.
+     */
+    suspend fun camerasAlong(
+        route: List<GeoPoint>,
+        onPartial: suspend (List<SpeedCamera>) -> Unit = {},
+    ): List<SpeedCamera> {
         if (route.size < 2) return emptyList()
-        val found = LinkedHashMap<String, SpeedCamera>()
+        val geometry = withContext(Dispatchers.Default) { RouteGeometry(route, closed = false) }
+        val seen = HashSet<GeoPoint>()
+        var aligned = emptyList<SpeedCamera>()
         for (box in boxesFor(route)) {
             val key = box.cacheKey()
             val cameras = boxCache[key] ?: try {
@@ -54,9 +64,14 @@ class SpeedCameraRepository(
             } catch (_: Exception) {
                 continue
             }
-            for (camera in cameras) found[camera.location.toString()] = camera
+            val fresh = cameras.filter { seen.add(it.location) }
+            if (fresh.isEmpty()) continue
+            val added = withContext(Dispatchers.Default) { align(fresh, geometry) }
+            if (added.isEmpty()) continue
+            aligned = (aligned + added).sortedBy { it.alongMeters }
+            onPartial(aligned)
         }
-        return withContext(Dispatchers.Default) { alignToRoute(found.values.toList(), route) }
+        return aligned
     }
 
     internal fun buildUrl(box: Box): HttpUrl = endpoint.newBuilder()
@@ -65,6 +80,8 @@ class SpeedCameraRepository(
         .addQueryParameter("extratags", "1")
         .addQueryParameter("limit", "40")
         .addQueryParameter("bounded", "1")
+        // Unnamed cameras on the same road share their display name: keep them all.
+        .addQueryParameter("dedupe", "0")
         .addQueryParameter(
             "viewbox",
             String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", box.minLon, box.maxLat, box.maxLon, box.minLat),
@@ -123,12 +140,14 @@ class SpeedCameraRepository(
         /** Keeps cameras on the route and sets their distance along it, nearest first. */
         internal fun alignToRoute(cameras: List<SpeedCamera>, route: List<GeoPoint>): List<SpeedCamera> {
             if (cameras.isEmpty()) return emptyList()
-            val geometry = RouteGeometry(route, closed = false)
-            return cameras.mapNotNull { camera ->
+            return align(cameras, RouteGeometry(route, closed = false))
+        }
+
+        private fun align(cameras: List<SpeedCamera>, geometry: RouteGeometry): List<SpeedCamera> =
+            cameras.mapNotNull { camera ->
                 val projection = geometry.project(camera.location.lat, camera.location.lon)
                 if (projection.offsetMeters > MAX_OFFSET_METERS) null else camera.copy(alongMeters = projection.alongMeters)
             }.sortedBy { it.alongMeters }
-        }
     }
 }
 

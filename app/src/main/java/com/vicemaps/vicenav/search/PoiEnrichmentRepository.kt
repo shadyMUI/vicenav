@@ -368,6 +368,19 @@ class PoiEnrichmentRepository(
         private val STOPWORDS = setOf(
             "di", "del", "della", "delle", "dello", "dei", "degli", "il", "lo", "la", "le", "gli",
             "un", "una", "uno", "the", "of", "and", "a", "an", "in", "da", "al", "alla", "to",
+            "dell", "all", "nell", "dall",
+        )
+
+        /** Words naming a kind of place: they never identify one place on their own. */
+        private val GENERIC_WORDS = setOf(
+            "ristorante", "trattoria", "osteria", "pizzeria", "bar", "caffe", "caffetteria", "cafe", "pub",
+            "gelateria", "pasticceria", "panificio", "panetteria", "restaurant", "coffee",
+            "hotel", "albergo", "ostello", "negozio", "supermercato", "market", "supermarket", "shop", "store",
+            "farmacia", "ospedale", "clinica", "pharmacy", "hospital", "officina", "parcheggio", "stazione",
+            "fermata", "station", "banca", "bank", "palestra", "cinema", "teatro", "theatre", "theater",
+            "museo", "museum", "chiesa", "basilica", "cattedrale", "parrocchia", "santuario", "cappella",
+            "church", "scuola", "istituto", "school", "parco", "giardino", "giardini", "park",
+            "piazza", "via", "corso", "palazzo", "villa", "castello", "torre", "ponte", "centro",
         )
 
         val enrichmentClient: OkHttpClient by lazy {
@@ -383,13 +396,20 @@ class PoiEnrichmentRepository(
                 .build()
         }
 
-        /** True when the two names share a meaningful word (accent/case/punctuation insensitive). */
+        /**
+         * True when the two names mean the same place (accent/case/punctuation insensitive): every
+         * distinctive word of the shorter name is in the other one. A shared generic word
+         * ("ristorante", "chiesa") is not enough.
+         */
         internal fun namesMatch(left: String, right: String): Boolean {
             val a = tokens(left)
             val b = tokens(right)
             if (a.isEmpty() || b.isEmpty()) return false
             if (a == b) return true
-            return a.any { token -> token.length >= 3 && token in b }
+            val distinctiveA = a.filterTo(HashSet()) { it.length >= 2 && it !in GENERIC_WORDS }
+            val distinctiveB = b.filterTo(HashSet()) { it.length >= 2 && it !in GENERIC_WORDS }
+            if (distinctiveA.isEmpty() || distinctiveB.isEmpty()) return false
+            return distinctiveA.containsAll(distinctiveB) || distinctiveB.containsAll(distinctiveA)
         }
 
         private fun tokens(raw: String): Set<String> {

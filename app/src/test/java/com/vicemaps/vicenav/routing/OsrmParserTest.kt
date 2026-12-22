@@ -147,7 +147,7 @@ class OsrmParserTest {
                       {"distance": 0.0, "duration": 0.0, "maneuver": {"type": "arrive", "location": [-80.138, 25.777]}}
                     ]},
                     {"steps": [
-                      {"distance": 1000.0, "duration": 120.0, "name": "Lincoln Road", "maneuver": {"type": "depart", "location": [-80.138, 25.777]}},
+                      {"distance": 1000.0, "duration": 120.0, "name": "Lincoln Road", "maneuver": {"type": "depart", "modifier": "right", "location": [-80.138, 25.777]}},
                       {"distance": 0.0, "duration": 0.0, "maneuver": {"type": "arrive", "location": [-80.136, 25.780]}}
                     ]}
                   ]
@@ -164,6 +164,9 @@ class OsrmParserTest {
         assertEquals(1, route.steps[1].geometryStartIndex)
         assertEquals(1, route.steps[2].geometryStartIndex)
         assertEquals(2, route.steps[3].geometryStartIndex)
+        // The side the start lies on is not a turn.
+        assertEquals("depart", route.steps[2].maneuverType)
+        assertEquals(null, route.steps[2].maneuverModifier)
     }
 
     @Test

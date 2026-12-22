@@ -34,8 +34,8 @@ data class MarkerState(
  * Zoom and pitch are mapped linearly from speed: at 0 km/h the view is close and steep (59 deg),
  * above 100 km/h it is wider and flatter (43 deg). Tau values are the exponential smoothing time
  * constants used to glide between fixes. [vehicleScreenY] is where the vehicle sits on screen
- * (fraction of the height from the top); renderers turn it into a top content padding so the
- * road ahead gets most of the view.
+ * (fraction of the height from the top); renderers turn it into a content padding so the road
+ * ahead gets most of the view.
  */
 data class MapCameraConfig(
     val defaultLat: Double = 25.7907,
@@ -101,16 +101,13 @@ class MapController(
     private var deviceHeadingDeg: Float? = null
     private var smoothedDeviceHeadingDeg: Double? = null
     private var navigationLock = false
+    private var compassAtLowSpeed = false
 
     // Camera minus marker, decaying to zero after a recenter so the camera glides back.
     private var offsetLat = 0.0
     private var offsetLon = 0.0
     private var offsetBearing = 0.0
 
-    /**
-     * Registers a new fix. The first fix after construction or [reset] snaps the camera exactly
-     * onto the vehicle; later fixes become the target for [tick].
-     */
     /** Speed-dependent 3D follow pose (zoom, pitch and heading-up bearing) for [state]. */
     fun followPoseFor(state: VehicleState): MapCameraState {
         val span = (config.speedRangeKmh - config.lowSpeedFloorKmh).coerceAtLeast(1f)
@@ -125,6 +122,10 @@ class MapController(
         )
     }
 
+    /**
+     * Registers a new fix. The first fix after construction or [reset] snaps the camera exactly
+     * onto the vehicle; later fixes become the target for [tick].
+     */
     fun onLocation(state: VehicleState) {
         lastSpeedKmh = state.speedKmh
         val nextTarget = followPoseFor(state)
@@ -168,8 +169,12 @@ class MapController(
      * puck always pointing along the travel direction (the phone compass is ignored at rest).
      * Without the lock (Explore) the camera follows the vehicle north-up.
      * User gestures still pause following; [recenter] resumes the current follow behaviour.
+     *
+     * [useCompassAtLowSpeed] keeps the puck on the device heading at low speed also while locked:
+     * for walking, where the phone points where the user looks and GPS bearings are unreliable.
      */
-    fun setNavigationLock(enabled: Boolean) {
+    fun setNavigationLock(enabled: Boolean, useCompassAtLowSpeed: Boolean = false) {
+        compassAtLowSpeed = enabled && useCompassAtLowSpeed
         if (navigationLock == enabled) return
         navigationLock = enabled
         if (!_isFollowing.value) return
@@ -229,6 +234,7 @@ class MapController(
         _marker.value = null
         _isFollowing.value = true
         navigationLock = false
+        compassAtLowSpeed = false
         lastSpeedKmh = 0f
         smoothedDeviceHeadingDeg = deviceHeadingDeg?.toDouble()
         _camera.value = initialCamera
@@ -298,7 +304,7 @@ class MapController(
         if (navigationLock) travelBearingDeg else NORTH_BEARING_DEG
 
     private fun puckBearingFor(travelBearingDeg: Double): Double {
-        if (navigationLock) return travelBearingDeg
+        if (navigationLock && !compassAtLowSpeed) return travelBearingDeg
         val heading = smoothedDeviceHeadingDeg
         return if (heading != null && lastSpeedKmh < config.deviceHeadingMaxSpeedKmh) {
             heading

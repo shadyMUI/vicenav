@@ -15,11 +15,15 @@ private val etaClockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("
 fun formatDistance(meters: Double): String {
     val safe = meters.coerceAtLeast(0.0)
     return when {
-        safe < 1000.0 -> "${(safe / 10.0).roundToInt() * 10} m"
-        safe < 100_000.0 -> String.format(L10n.locale, "%.1f km", safe / 1000.0)
+        // Limits sit where the rounded value would read "1000 m" or "100,0 km".
+        safe < 995.0 -> "${(safe / 10.0).roundToInt() * 10} m"
+        safe < 99_950.0 -> String.format(L10n.locale, "%.1f km", safe / 1000.0)
         else -> "${(safe / 1000.0).roundToInt()} km"
     }
 }
+
+/** Star average with one decimal ("4,5", or "4.5" in English). */
+fun formatRating(rating: Float): String = String.format(L10n.locale, "%.1f", rating)
 
 /** Travel time estimate: "1 min", "14 min", "1 h 05 min". */
 fun formatTravelTime(seconds: Double): String {

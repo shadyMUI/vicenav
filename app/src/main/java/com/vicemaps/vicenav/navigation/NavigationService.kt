@@ -17,8 +17,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.vicemaps.vicenav.MainActivity
 import com.vicemaps.vicenav.R
-import com.vicemaps.vicenav.ui.components.formatDistance
-import com.vicemaps.vicenav.ui.components.formatTravelTime
 import com.vicemaps.vicenav.widget.NavigationWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,17 +49,23 @@ class NavigationService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Android 14+ forbids starting a location-typed foreground service without location permission.
-        if (!hasLocationPermission(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        // Always the first step: Android kills the app if a service started with
+        // startForegroundService ends without having called startForeground.
+        startPending = false
         try {
             startForeground(NOTIFICATION_ID, buildNotification(NavigationStatusBus.active.value))
         } catch (_: SecurityException) {
             stopSelf()
             return START_NOT_STICKY
         } catch (_: IllegalStateException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Guidance ended (see stop) before the service came up, or Android 14+ forbids a
+        // location-typed foreground service because the permission is missing.
+        if (stopWhenStarted || !hasLocationPermission(this)) {
+            stopWhenStarted = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -84,6 +88,8 @@ class NavigationService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        // Stopped before the collector could see the end of guidance: clear the widget here.
+        if (NavigationStatusBus.active.value == null) NavigationWidgetProvider.updateAll(this, null)
         super.onDestroy()
     }
 
@@ -111,18 +117,8 @@ class NavigationService : Service() {
 
     private fun buildNotification(state: ActiveNavigation?): Notification {
         val title = if (state != null) L10n.f("Naviga verso {0}", state.destinationTitle) else L10n.t("Navigazione attiva")
-        val text = if (state != null) {
-            "${state.instruction} • ${state.distanceText}"
-        } else {
-            L10n.t("Navigazione in corso")
-        }
-        val expanded = if (state != null) {
-            "${state.instruction} (${state.distanceText})\n" +
-                "${formatTravelTime(state.remainingDurationSeconds)} • " +
-                L10n.f("{0} rimanenti", formatDistance(state.remainingDistanceMeters))
-        } else {
-            text
-        }
+        val text = state?.maneuverLine() ?: L10n.t("Navigazione in corso")
+        val expanded = state?.expandedText() ?: text
         val contentIntent = PendingIntent.getActivity(
             this,
             0,
@@ -159,6 +155,10 @@ class NavigationService : Service() {
         const val NOTIFICATION_ID = 4201
         const val ACTION_STOP = "com.vicemaps.vicenav.ACTION_STOP_NAVIGATION"
 
+        /** Service requested but not in the foreground yet; both flags live on the main thread. */
+        private var startPending = false
+        private var stopWhenStarted = false
+
         fun hasLocationPermission(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED ||
@@ -168,10 +168,19 @@ class NavigationService : Service() {
         fun start(context: Context) {
             if (!hasLocationPermission(context)) return
             val intent = Intent(context, NavigationService::class.java)
+            stopWhenStarted = false
+            startPending = true
             runCatching { ContextCompat.startForegroundService(context, intent) }
+                .onFailure { startPending = false }
         }
 
+        /** Call from the main thread, like [start]. */
         fun stop(context: Context) {
+            if (startPending) {
+                // Stopping it now would crash the app: let it reach the foreground, then end.
+                stopWhenStarted = true
+                return
+            }
             context.stopService(Intent(context, NavigationService::class.java))
         }
     }

@@ -48,8 +48,11 @@ object PhotonParser {
             subtitle = subtitle,
             location = location,
             distanceMeters = near?.distanceTo(location),
+            isSettlement = p.type in SETTLEMENT_VALUES || (p.osmKey == "place" && p.osmValue in SETTLEMENT_VALUES),
         )
     }
+
+    private val SETTLEMENT_VALUES = setOf("city", "town", "village", "municipality", "hamlet")
 }
 
 @Serializable
@@ -72,6 +75,9 @@ internal data class PhotonGeometry(
 internal data class PhotonProperties(
     @SerialName("osm_id") val osmId: Long? = null,
     @SerialName("osm_type") val osmType: String? = null,
+    @SerialName("osm_key") val osmKey: String? = null,
+    @SerialName("osm_value") val osmValue: String? = null,
+    val type: String? = null,
     val name: String? = null,
     val street: String? = null,
     val housenumber: String? = null,

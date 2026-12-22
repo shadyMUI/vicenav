@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 8-11. Map caches can be downloaded again and would exceed the 25 MB backup limit,
+    which blocks the backup of everything else.
+    Trips, saved places and searches stay on the phone, as the app says: no cloud copy.
+-->
+<full-backup-content>
+    <exclude
+        domain="file"
+        path="datastore" />
+    <exclude
+        domain="file"
+        path="offline_map_cache" />
+    <exclude
+        domain="file"
+        path="mbgl-offline.db" />
+    <exclude
+        domain="file"
+        path="mbgl-offline.db-journal" />
+    <exclude
+        domain="file"
+        path="mbgl-offline.db-wal" />
+    <exclude
+        domain="file"
+        path="mbgl-offline.db-shm" />
+</full-backup-content>

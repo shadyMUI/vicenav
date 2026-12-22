@@ -10,6 +10,8 @@ import com.vicemaps.vicenav.core.model.GeoPoint
  * @property distanceMeters straight-line distance from the bias point, when one was given
  * @property iconId map POI icon of the place when known (results read from the map tiles)
  * @property openingHours OSM opening hours text, filled in after the search for the top results
+ * @property isSettlement true for a city, town or village (a geocoder result), which ranks above
+ *   a shop or a stop with exactly the same name
  */
 data class PlaceSuggestion(
     val id: String,
@@ -20,4 +22,5 @@ data class PlaceSuggestion(
     val iconId: String? = null,
     /** OpenStreetMap `opening_hours` when looked up (see [OpeningHours]). */
     val openingHours: String? = null,
+    val isSettlement: Boolean = false,
 )

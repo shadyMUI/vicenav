@@ -24,6 +24,9 @@ class RouteGeometry(points: List<GeoPoint>, val closed: Boolean) {
     val start: GeoPoint get() = nodes.first()
     val end: GeoPoint get() = nodes.last()
 
+    /** Distance along the route of its vertex [index]. */
+    fun metersAt(index: Int): Double = cumulative[index]
+
     init {
         require(points.size >= 2) { "A route needs at least two points" }
         val meanLat = points.sumOf { it.lat } / points.size
@@ -56,8 +59,8 @@ class RouteGeometry(points: List<GeoPoint>, val closed: Boolean) {
     private fun projectWithin(lat: Double, lon: Double, from: Double, to: Double): Projection? {
         var bestDistanceSq = Double.MAX_VALUE
         var bestAlong = Double.NaN
-        for (index in 0 until nodes.size - 1) {
-            if (cumulative[index + 1] < from || cumulative[index] > to) continue
+        for (index in firstSegmentEndingFrom(from) until nodes.size - 1) {
+            if (cumulative[index] > to) break
             val a = nodes[index]
             val b = nodes[index + 1]
             val abx = (b.lon - a.lon) * metersPerDegLon
@@ -75,6 +78,17 @@ class RouteGeometry(points: List<GeoPoint>, val closed: Boolean) {
             }
         }
         return if (bestAlong.isNaN()) null else Projection(bestAlong, sqrt(bestDistanceSq))
+    }
+
+    /** First segment whose end is at [meters] or beyond (past the last one when all end before). */
+    private fun firstSegmentEndingFrom(meters: Double): Int {
+        var low = 1
+        var high = nodes.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (cumulative[middle] < meters) low = middle + 1 else high = middle
+        }
+        return low - 1
     }
 
     /** Point at [meters] along the route (wrapping on loops, clamped on open routes). */

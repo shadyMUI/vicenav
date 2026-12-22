@@ -94,7 +94,7 @@ object TransitousParser {
             steps += RouteStep(
                 index = steps.size,
                 distanceMeters = parsed.distanceMeters(),
-                durationSeconds = leg.duration,
+                durationSeconds = stepSeconds(leg, parsedLegs.getOrNull(i + 1)?.leg),
                 roadName = if (isWalk) walkTargetName(leg, isLast, destinationName) else leg.lineLabel(),
                 roadRef = "",
                 maneuverType = if (isWalk) "walk" else "transit",
@@ -125,11 +125,6 @@ object TransitousParser {
         val totalDistance = parsedLegs.sumOf { it.distanceMeters() }
         val totalDuration = itinerary.duration.takeIf { it > 0.0 }
             ?: parsedLegs.sumOf { it.leg.duration }
-        val arrivalEpochMillis = itinerary.endTime
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { raw -> runCatching { Instant.parse(raw).toEpochMilli() }.getOrNull() }
-
         return RouteResult(
             coordinates = coordinates,
             totalDistanceMeters = totalDistance,
@@ -138,9 +133,25 @@ object TransitousParser {
             destinationName = destinationName,
             destinationLocation = destinationLocation ?: coordinates.last(),
             summary = transitLines.joinToString(" → "),
-            arrivalEpochMillis = arrivalEpochMillis,
+            arrivalEpochMillis = epochMillis(itinerary.endTime),
+            departureEpochMillis = epochMillis(itinerary.startTime),
         )
     }
+
+    /**
+     * Time from the start of [leg] to the start of [next], so the wait for the next vehicle is
+     * part of the step; the plain leg duration for the last leg or when times are missing.
+     */
+    private fun stepSeconds(leg: TransitLeg, next: TransitLeg?): Double {
+        val start = epochMillis(leg.startTime) ?: return leg.duration
+        val nextStart = epochMillis(next?.startTime) ?: return leg.duration
+        return ((nextStart - start) / 1000.0).coerceAtLeast(leg.duration)
+    }
+
+    private fun epochMillis(raw: String?): Long? = raw
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { text -> runCatching { Instant.parse(text).toEpochMilli() }.getOrNull() }
 
     private data class ParsedLeg(
         val leg: TransitLeg,
@@ -241,6 +252,8 @@ internal data class TransitItinerary(
 internal data class TransitLeg(
     val mode: String = "",
     val duration: Double = 0.0,
+    val startTime: String? = null,
+    val endTime: String? = null,
     val distance: Double? = null,
     val from: TransitPlace? = null,
     val to: TransitPlace? = null,

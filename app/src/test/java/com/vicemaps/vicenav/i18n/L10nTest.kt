@@ -1,5 +1,9 @@
 package com.vicemaps.vicenav.i18n
 
+import com.vicemaps.vicenav.config.MapLayerMode
+import com.vicemaps.vicenav.map.PoiCatalog
+import com.vicemaps.vicenav.routing.TravelMode
+import com.vicemaps.vicenav.routing.WeatherCodes
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,18 +41,52 @@ class L10nTest {
      */
     @Test
     fun `every translated text has an English version`() {
-        val sources = listOf(File("src/main/java"), File("app/src/main/java")).firstOrNull { it.exists() } ?: return
+        val sources = listOf(File("src/main/java"), File("app/src/main/java")).firstOrNull { it.exists() }
+            ?: error("App sources not found from ${File(".").absolutePath}")
         val call = Regex("""(?<![A-Za-z0-9_])(?:L10n\.)?[tf]\(\s*"((?:[^"\\]|\\.)*)"""")
         val missing = sortedSetOf<String>()
+        var checked = 0
         sources.walkTopDown().filter { it.extension == "kt" && it.parentFile.name != "i18n" }.forEach { file ->
             val text = file.readText()
             if (!text.contains("L10n")) return@forEach
             call.findAll(text).forEach { match ->
                 val key = match.groupValues[1].replace("\\\"", "\"").replace("\\n", "\n").replace("\\$", "$")
                 if (key.contains("\${")) return@forEach // runtime template, checked by hand
+                checked++
                 if (key !in EnglishTexts.map) missing.add("${file.name}: $key")
             }
         }
+        assertTrue("Missing English texts:\n" + missing.joinToString("\n"), missing.isEmpty())
+        assertTrue("No translated text found in the sources", checked > 100)
+    }
+
+    /** Texts that reach [L10n.t] through a variable, which the scan above cannot see. */
+    @Test
+    fun `labels and messages translated at runtime have an English version`() {
+        val routing = listOf(File("src/main/java"), File("app/src/main/java")).firstOrNull { it.exists() }
+            ?.resolve("com/vicemaps/vicenav/routing")
+            ?: error("App sources not found from ${File(".").absolutePath}")
+        val message = Regex("""(?:RoutingException\(\s*|const val [A-Z_]*(?:MESSAGE|NOT_FOUND)[A-Z_]* = )"([^"$]+)"""")
+        val routingMessages = routing.walkTopDown().filter { it.extension == "kt" }
+            .flatMap { file -> message.findAll(file.readText()).map { it.groupValues[1] } }
+            .filterNot { it.startsWith("OSRM") } // technical, never shown as is
+            .toList()
+        assertTrue("No routing message found in the sources", routingMessages.size > 5)
+
+        val keys = buildSet {
+            PoiCatalog.categories.forEach { category ->
+                add(category.label)
+                addAll(category.namesByOsmValue.values)
+            }
+            TravelMode.entries.forEach { mode ->
+                add(mode.label)
+                add(mode.chipLabel)
+            }
+            MapLayerMode.entries.forEach { add(it.label) }
+            (0..99).forEach { add(WeatherCodes.italian(it)) }
+            addAll(routingMessages)
+        }
+        val missing = keys.filterNot { it in EnglishTexts.map }.sorted()
         assertTrue("Missing English texts:\n" + missing.joinToString("\n"), missing.isEmpty())
     }
 }

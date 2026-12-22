@@ -12,6 +12,7 @@ import com.vicemaps.vicenav.navigation.SpeedCameraAlert
 import com.vicemaps.vicenav.routing.ElevationProfile
 import com.vicemaps.vicenav.routing.WeatherForecast
 import com.vicemaps.vicenav.search.OpeningHours
+import com.vicemaps.vicenav.trips.TripRecord
 import java.time.LocalDateTime
 
 /**
@@ -80,6 +81,8 @@ sealed interface NavigationUiState {
         val weather: WeatherForecast? = null,
         /** Climb and descent of the selected route, for walking and cycling. */
         val elevation: ElevationProfile? = null,
+        /** No position yet: the route is computed by itself as soon as the first fix arrives. */
+        val waitingForPosition: Boolean = false,
     ) : NavigationUiState
 
     /** Active Turn-by-Turn navigation with turn banner, optional lanes, TTS and off-route rerouting. */
@@ -111,6 +114,8 @@ sealed interface NavigationUiState {
     data class Arrived(
         val destination: PlaceSuggestion,
         val arrivalSideHint: String? = null,
+        /** The trip just completed, for the summary. */
+        val trip: TripRecord? = null,
     ) : NavigationUiState
 }
 

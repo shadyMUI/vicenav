@@ -71,4 +71,13 @@ data class RouteResult(
     val speedLimits: List<SpeedLimitSegment> = emptyList(),
     /** True when computed on the phone from the offline map tiles (approximate, no network). */
     val isOffline: Boolean = false,
-)
+    /** Real scheduled departure timestamp (epoch millis) for transit itineraries. */
+    val departureEpochMillis: Long? = null,
+) {
+    /**
+     * Seconds left at [nowMillis]: up to the scheduled arrival when there is one, so waits at the
+     * stops count down too, otherwise the [estimated] value from the remaining steps.
+     */
+    fun remainingSeconds(nowMillis: Long, estimated: Double): Double =
+        arrivalEpochMillis?.let { (it - nowMillis).coerceAtLeast(0L) / 1000.0 } ?: estimated
+}

@@ -93,3 +93,26 @@ private fun CursorTile() {
         }
     }
 }
+
+/**
+ * Shown when the system no longer asks for the location permission: explains what is missing and
+ * opens the app settings, the only place where it can still be granted.
+ */
+@Composable
+fun PermissionSettingsCard(
+    message: String,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    HudPanel(modifier = modifier) {
+        Column {
+            HudLabel(text = L10n.t("Sorgente posizione"), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = message, color = HudStyle.Text, fontSize = 16.sp, lineHeight = 22.sp)
+            Spacer(modifier = Modifier.height(12.dp))
+            HudMenuRow(label = L10n.t("Apri impostazioni"), highlighted = true, onClick = onOpenSettings)
+            HudMenuRow(label = L10n.t("Non ora"), onClick = onDismiss)
+        }
+    }
+}

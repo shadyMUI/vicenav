@@ -41,7 +41,7 @@ object MvtReader {
             raw
         }
         val out = HashMap<String, MvtLayer>()
-        val reader = Proto(bytes, 0, bytes.size)
+        val reader = ProtoReader(bytes, 0, bytes.size)
         while (reader.hasMore()) {
             val (field, wire) = reader.key()
             if (field == 3 && wire == 2) {
@@ -55,7 +55,7 @@ object MvtReader {
 
     private class RawFeature(val id: Long?, val type: Int, val tags: IntArray, val geometry: IntArray)
 
-    private fun readLayer(layer: Proto, wanted: Set<String>): MvtLayer? {
+    private fun readLayer(layer: ProtoReader, wanted: Set<String>): MvtLayer? {
         var name: String? = null
         var extent = 4096
         val keys = ArrayList<String>()
@@ -127,7 +127,7 @@ object MvtReader {
 
     private fun zigzag(n: Int): Int = (n ushr 1) xor -(n and 1)
 
-    private fun readFeature(reader: Proto): RawFeature {
+    private fun readFeature(reader: ProtoReader): RawFeature {
         var id: Long? = null
         var type = 0
         var tags = IntArray(0)
@@ -145,7 +145,7 @@ object MvtReader {
         return RawFeature(id, type, tags, geometry)
     }
 
-    private fun readValue(reader: Proto): Any? {
+    private fun readValue(reader: ProtoReader): Any? {
         var value: Any? = null
         while (reader.hasMore()) {
             val (field, wire) = reader.key()
@@ -165,85 +165,93 @@ object MvtReader {
         }
         return value
     }
+}
 
-    private class IntArrayBuilder {
-        private var data = IntArray(16)
-        var size = 0
-            private set
+private class IntArrayBuilder {
+    private var data = IntArray(16)
+    var size = 0
+        private set
 
-        fun add(value: Int) {
-            if (size == data.size) data = data.copyOf(size * 2)
-            data[size++] = value
-        }
-
-        operator fun get(index: Int): Int = data[index]
-        fun toArray(): IntArray = data.copyOf(size)
+    fun add(value: Int) {
+        if (size == data.size) data = data.copyOf(size * 2)
+        data[size++] = value
     }
 
-    private class Proto(private val bytes: ByteArray, private var pos: Int, private val end: Int) {
-        fun hasMore(): Boolean = pos < end
+    operator fun get(index: Int): Int = data[index]
+    fun toArray(): IntArray = data.copyOf(size)
+}
 
-        fun key(): Pair<Int, Int> {
-            val k = varint().toInt()
-            return (k ushr 3) to (k and 0x7)
-        }
+/**
+ * Protobuf wire reader shared by [MvtReader] and the POI search decoder. Lengths that are negative
+ * or run past the end (truncated or corrupt tile) throw [IllegalArgumentException] instead of
+ * moving the position backwards, which would loop forever, or silently dropping features.
+ */
+internal class ProtoReader(private val bytes: ByteArray, private var pos: Int, private val end: Int) {
+    fun hasMore(): Boolean = pos < end
 
-        fun varint(): Long {
-            var result = 0L
-            var shift = 0
-            while (pos < end) {
-                val b = bytes[pos++].toInt()
-                result = result or ((b and 0x7f).toLong() shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-            }
-            return result
-        }
+    fun key(): Pair<Int, Int> {
+        val k = varint().toInt()
+        return (k ushr 3) to (k and 0x7)
+    }
 
-        fun fixed32(): Int {
-            var v = 0
-            for (k in 0 until 4) v = v or ((bytes[pos + k].toInt() and 0xff) shl (8 * k))
-            pos += 4
-            return v
+    fun varint(): Long {
+        var result = 0L
+        var shift = 0
+        while (pos < end) {
+            val b = bytes[pos++].toInt()
+            result = result or ((b and 0x7f).toLong() shl shift)
+            if (b and 0x80 == 0) return result
+            shift += 7
         }
+        return result
+    }
 
-        fun fixed64(): Long {
-            var v = 0L
-            for (k in 0 until 8) v = v or ((bytes[pos + k].toLong() and 0xff) shl (8 * k))
-            pos += 8
-            return v
-        }
+    fun fixed32(): Int {
+        val start = advance(4)
+        var v = 0
+        for (k in 0 until 4) v = v or ((bytes[start + k].toInt() and 0xff) shl (8 * k))
+        return v
+    }
 
-        fun sub(): Proto {
-            val length = varint().toInt()
-            val start = pos
-            pos = (pos + length).coerceAtMost(end)
-            return Proto(bytes, start, pos)
-        }
+    fun fixed64(): Long {
+        val start = advance(8)
+        var v = 0L
+        for (k in 0 until 8) v = v or ((bytes[start + k].toLong() and 0xff) shl (8 * k))
+        return v
+    }
 
-        fun string(): String {
-            val length = varint().toInt()
-            val text = String(bytes, pos, length.coerceAtMost(end - pos), Charsets.UTF_8)
-            pos = (pos + length).coerceAtMost(end)
-            return text
-        }
+    fun sub(): ProtoReader {
+        val start = advance(varint())
+        return ProtoReader(bytes, start, pos)
+    }
 
-        fun packed(): IntArray {
-            val inner = sub()
-            val out = IntArrayBuilder()
-            while (inner.hasMore()) out.add(inner.varint().toInt())
-            return out.toArray()
-        }
+    fun string(): String {
+        val start = advance(varint())
+        return String(bytes, start, pos - start, Charsets.UTF_8)
+    }
 
-        fun skip(wire: Int) {
-            when (wire) {
-                0 -> varint()
-                1 -> pos += 8
-                2 -> pos += varint().toInt()
-                5 -> pos += 4
-                else -> pos = end
-            }
-            if (pos > end) pos = end
+    fun packed(): IntArray {
+        val inner = sub()
+        val out = IntArrayBuilder()
+        while (inner.hasMore()) out.add(inner.varint().toInt())
+        return out.toArray()
+    }
+
+    fun skip(wire: Int) {
+        when (wire) {
+            0 -> varint()
+            1 -> advance(8)
+            2 -> advance(varint())
+            5 -> advance(4)
+            else -> pos = end
         }
+    }
+
+    /** Moves past [length] bytes and returns where they start. */
+    private fun advance(length: Long): Int {
+        require(length in 0L..(end - pos).toLong()) { "Corrupt vector tile" }
+        val start = pos
+        pos += length.toInt()
+        return start
     }
 }

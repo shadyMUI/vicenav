@@ -56,6 +56,48 @@ data class SavedPlace(
     val iconId: String = "poi_place",
 )
 
+/** True when this saved favourite is the place identified by [ref] and [name] at [point]. */
+fun SavedPlace.isSamePlace(ref: String?, name: String, point: GeoPoint): Boolean {
+    if (ref != null && id == ref) return true
+    if (location.distanceTo(point) > SAME_PLACE_METERS) return false
+    // Two different map elements this close are neighbours, unless one place is mapped twice.
+    return ref == null || !OSM_ELEMENT_ID.matches(id) || title.equals(name, ignoreCase = true)
+}
+
+/** The favourite matching the place, preferring the exact map element over a near one. */
+fun List<SavedPlace>.findFavorite(ref: String?, name: String, point: GeoPoint): SavedPlace? {
+    val favorites = filter { it.kind == SavedPlaceKind.FAVORITE }
+    return favorites.firstOrNull { ref != null && it.id == ref }
+        ?: favorites.firstOrNull { it.isSamePlace(ref, name, point) }
+}
+
+private const val SAME_PLACE_METERS = 25.0
+private val OSM_ELEMENT_ID = Regex("[NWR]\\d+")
+
+/** Guidance in progress, kept so it can be offered again if the app is closed on the way. */
+@Serializable
+data class ResumableTrip(
+    val destination: RecentDestination,
+    val stops: List<RecentDestination> = emptyList(),
+    val mode: TravelMode = TravelMode.CAR,
+    val savedAtMillis: Long,
+) {
+    fun isFresh(nowMillis: Long): Boolean = nowMillis - savedAtMillis in 0..MAX_AGE_MILLIS
+
+    companion object {
+        const val MAX_AGE_MILLIS = 6 * 60 * 60_000L
+    }
+}
+
+const val MAX_RECENT_SEARCHES = 6
+
+/** [text] first, without repeating it, at most [MAX_RECENT_SEARCHES]. */
+fun List<String>.withRecentSearch(text: String): List<String> {
+    val clean = text.trim().replace(Regex("\\s+"), " ")
+    if (clean.isEmpty()) return this
+    return (listOf(clean) + filterNot { it.equals(clean, ignoreCase = true) }).take(MAX_RECENT_SEARCHES)
+}
+
 /**
  * User preferences persisted as JSON through DataStore.
  */
@@ -82,4 +124,10 @@ data class AppSettings(
     val trips: List<TripRecord> = emptyList(),
     /** Interface and voice language. */
     val language: AppLanguage = AppLanguage.SYSTEM,
+    /** Volume of the spoken instructions, 0..1 of the media volume. */
+    val voiceVolume: Float = 1f,
+    /** Texts searched last, newest first. */
+    val recentSearches: List<String> = emptyList(),
+    /** Guidance interrupted by the app being closed. */
+    val resumableTrip: ResumableTrip? = null,
 )

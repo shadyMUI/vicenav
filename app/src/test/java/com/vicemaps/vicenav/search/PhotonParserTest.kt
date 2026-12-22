@@ -93,4 +93,17 @@ class PhotonParserTest {
         assertEquals("5", url.queryParameter("limit"))
         assertNull(url.queryParameter("lang"))
     }
+
+    @Test
+    fun `towns are flagged as settlements and stops are not`() {
+        val body = """
+            {"type":"FeatureCollection","features":[
+              {"properties":{"osm_type":"R","osm_id":1,"osm_key":"place","osm_value":"city","type":"city","name":"Trento"},
+               "geometry":{"coordinates":[11.12,46.07]}},
+              {"properties":{"osm_type":"N","osm_id":2,"osm_key":"highway","osm_value":"bus_stop","type":"house","name":"Trento","city":"Rivoli"},
+               "geometry":{"coordinates":[7.51,45.07]}}
+            ]}
+        """.trimIndent()
+        assertEquals(listOf(true, false), PhotonParser.parse(body).map { it.isSettlement })
+    }
 }

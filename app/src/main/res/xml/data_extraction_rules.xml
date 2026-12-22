@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android 12+. Map caches can be downloaded again and would exceed the 25 MB backup limit,
+    which blocks the backup of everything else.
+    Trips, saved places and searches stay on the phone, as the app says: no cloud copy,
+    only the direct transfer to a new phone.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude
+            domain="file"
+            path="datastore" />
+        <exclude
+            domain="file"
+            path="offline_map_cache" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-journal" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-wal" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-shm" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude
+            domain="file"
+            path="offline_map_cache" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-journal" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-wal" />
+        <exclude
+            domain="file"
+            path="mbgl-offline.db-shm" />
+    </device-transfer>
+</data-extraction-rules>

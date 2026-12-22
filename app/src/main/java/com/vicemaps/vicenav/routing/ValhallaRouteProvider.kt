@@ -215,9 +215,8 @@ object ValhallaParser {
 
     /** Valhalla maneuver type → OSRM-like (type, modifier) understood by the HUD formatter. */
     private fun mapManeuverType(type: Int, isLastLeg: Boolean): Pair<String, String?> = when (type) {
-        1 -> "depart" to null
-        2 -> "depart" to "slight right"
-        3 -> "depart" to "slight left"
+        // 2 and 3 only tell on which side of the road the start lies: there is no turn to show.
+        1, 2, 3 -> "depart" to null
         4 -> (if (isLastLeg) "arrive" else "waypoint") to null
         5 -> (if (isLastLeg) "arrive" else "waypoint") to "right"
         6 -> (if (isLastLeg) "arrive" else "waypoint") to "left"

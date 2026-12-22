@@ -221,4 +221,45 @@ class NominatimClientTest {
     fun `parseReverse returns null for error payloads`() {
         assertNull(NominatimParser.parseReverse("""{"error":"Unable to geocode"}"""))
     }
+
+    @Test
+    fun `unnamed places on one street stay separate and split streets are merged`() {
+        fun place(id: Int, category: String, type: String, lat: Double) =
+            """{"lat":"$lat","lon":"7.5182","osm_type":"way","osm_id":$id,"category":"$category","type":"$type","address":{"road":"Via Roma","city":"Rivoli"}}"""
+        val body = listOf(
+            place(1, "amenity", "parking", 45.0750),
+            place(2, "amenity", "parking", 45.0705),
+            place(3, "highway", "residential", 45.0710),
+            place(4, "highway", "residential", 45.0740),
+        ).joinToString(",", "[", "]")
+        val parsed = NominatimParser.parse(body, near = GeoPoint(45.07, 7.5182))
+        assertEquals(listOf("W1", "W2", "W3"), parsed.map { it.suggestion.id })
+
+        val parking = parsed.filter { it.osmTag == "amenity:parking" }.map { it.suggestion }
+        assertEquals(listOf("W2", "W1"), NominatimClient.mergeCategoryResults(listOf(parking), limit = 10).map { it.id })
+    }
+
+    @Test
+    fun `throttle wait is bounded whatever the clock says`() {
+        val second = 1_000_000_000L
+        assertEquals(0L, NominatimClient.throttleWaitMillis(null, -5 * second))
+        assertEquals(1_100L, NominatimClient.throttleWaitMillis(-5 * second, -5 * second))
+        assertEquals(100L, NominatimClient.throttleWaitMillis(0L, second))
+        assertEquals(0L, NominatimClient.throttleWaitMillis(0L, 10 * second))
+        assertEquals(1_100L, NominatimClient.throttleWaitMillis(3_600 * second, 0L))
+    }
+
+    @Test
+    fun `settlements are flagged`() {
+        val body = """
+            [
+              {"lat":"45.07","lon":"7.51","osm_type":"relation","osm_id":1,"category":"boundary","type":"administrative","name":"Rivoli","place_rank":16},
+              {"lat":"45.07","lon":"7.52","osm_type":"node","osm_id":2,"category":"railway","type":"stop","name":"Rivoli","place_rank":30}
+            ]
+        """.trimIndent()
+        val byId = NominatimParser.parse(body).associate { it.suggestion.id to it.suggestion.isSettlement }
+        assertEquals(true, byId["R1"])
+        // Same label as the town: streets, stops and areas are merged by label.
+        assertFalse("N2" in byId)
+    }
 }

@@ -20,8 +20,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,7 +54,7 @@ fun Speedometer(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(
-            modifier = Modifier.semantics { contentDescription = L10n.f("Velocità {0} chilometri orari", value) },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = L10n.f("Velocità {0} chilometri orari", value) },
             horizontalAlignment = Alignment.Start,
         ) {
             OutlinedHudText(
@@ -93,16 +94,20 @@ fun SpeedLimitSign(
             .clip(CircleShape)
             .background(Color.White)
             .border(4.dp, if (speeding) Color(0xFFFF1744) else HudStyle.DangerRed, CircleShape)
-            .semantics { contentDescription = L10n.f("Limite di velocità {0} chilometri orari", limitKmh) },
+            .clearAndSetSemantics { contentDescription = L10n.f("Limite di velocità {0} chilometri orari", limitKmh) },
         contentAlignment = Alignment.Center,
     ) {
+        // Sized in dp: the disc does not grow with the font scale, so the digits must not either.
+        val digits = with(LocalDensity.current) { (if (limitKmh >= 100) 13.dp else 15.dp).toSp() }
         Text(
             text = limitKmh.toString(),
             color = HudInk,
-            fontSize = if (limitKmh >= 100) 13.sp else 15.sp,
+            fontSize = digits,
+            lineHeight = digits * 1.2f,
             fontWeight = FontWeight.ExtraBold,
             fontFamily = ViceSans,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

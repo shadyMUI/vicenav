@@ -67,8 +67,6 @@ object PoiCatalog {
                 "hospital" to "Ospedale",
                 "clinic" to "Clinica",
                 "pharmacy" to "Farmacia",
-                "chemist" to "Farmacia",
-                "drugstore" to "Farmacia",
                 "doctors" to "Studio medico",
             ),
         ),
@@ -194,6 +192,9 @@ object PoiCatalog {
                 "department_store" to "Grande magazzino",
                 "mall" to "Centro commerciale",
                 "grocery" to "Alimentari",
+                // Household and cosmetics shops: in Italy they do not sell medicines.
+                "chemist" to "Drogheria",
+                "drugstore" to "Drogheria",
             ),
         ),
         PoiCategory(
@@ -250,6 +251,18 @@ object PoiCatalog {
     /** Resolves a POI feature preferring `subclass` and falling back to `class`. */
     fun resolve(subclass: String?, className: String?): PoiMatch? =
         matchOsmValue(subclass) ?: matchOsmValue(className)
+
+    /**
+     * True when [name] is only a category label or a fallback name ("Ristorante", "Parcheggio"),
+     * in Italian or in the active language, so it does not identify one place.
+     */
+    fun isGenericName(name: String): Boolean {
+        val text = name.trim()
+        return genericNames.any { it.equals(text, ignoreCase = true) || L10n.t(it).equals(text, ignoreCase = true) }
+    }
+
+    private val genericNames: Set<String> =
+        categories.flatMapTo(LinkedHashSet()) { it.namesByOsmValue.values + it.label }
 
     fun byIconId(iconId: String?): PoiCategory? = iconId?.let(categoriesByIconId::get)
 

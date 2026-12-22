@@ -3,13 +3,20 @@ package com.vicemaps.vicenav.search
 import com.vicemaps.vicenav.i18n.L10n
 import com.vicemaps.vicenav.core.model.GeoPoint
 import com.vicemaps.vicenav.map.PoiCatalog
+import com.vicemaps.vicenav.map.ProtoReader
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 import kotlin.coroutines.cancellation.CancellationException
@@ -179,59 +186,6 @@ object MvtPoiDecoder {
     }
 
     private fun zigzag(n: Int): Int = (n ushr 1) xor -(n and 1)
-
-    private class ProtoReader(private val bytes: ByteArray, private var pos: Int, private val end: Int) {
-        fun hasMore(): Boolean = pos < end
-
-        fun key(): Pair<Int, Int> {
-            val k = varint().toInt()
-            return (k ushr 3) to (k and 0x7)
-        }
-
-        fun varint(): Long {
-            var result = 0L
-            var shift = 0
-            while (pos < end) {
-                val b = bytes[pos++].toInt()
-                result = result or ((b and 0x7f).toLong() shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-            }
-            return result
-        }
-
-        fun sub(): ProtoReader {
-            val length = varint().toInt()
-            val start = pos
-            pos = (pos + length).coerceAtMost(end)
-            return ProtoReader(bytes, start, pos)
-        }
-
-        fun string(): String {
-            val length = varint().toInt()
-            val text = String(bytes, pos, length.coerceAtMost(end - pos), Charsets.UTF_8)
-            pos = (pos + length).coerceAtMost(end)
-            return text
-        }
-
-        fun packed(): IntArray {
-            val inner = sub()
-            val out = ArrayList<Int>()
-            while (inner.hasMore()) out.add(inner.varint().toInt())
-            return out.toIntArray()
-        }
-
-        fun skip(wire: Int) {
-            when (wire) {
-                0 -> varint()
-                1 -> pos += 8
-                2 -> pos += varint().toInt()
-                5 -> pos += 4
-                else -> pos = end
-            }
-            if (pos > end) pos = end
-        }
-    }
 }
 
 /**
@@ -239,6 +193,8 @@ object MvtPoiDecoder {
  * like Google Maps. Returns 0 when the name does not match, up to 1 for an exact match.
  */
 object PoiNameMatcher {
+    private const val MIN_PARTIAL_TYPO_LENGTH = 6
+
     fun score(query: String, name: String): Double =
         scoreNormalized(NearbyCategories.normalize(query), NearbyCategories.normalize(name))
 
@@ -285,7 +241,11 @@ object PoiNameMatcher {
         // Partially typed word with a typo: compare against the start of the name word.
         if (word.length > token.length) {
             val head = word.substring(0, token.length)
-            if (NearbyCategories.editDistance(token, head) <= allowed.coerceAtMost(1)) return 0.72
+            if (NearbyCategories.editDistance(token, head) <= allowed.coerceAtMost(1)) {
+                // Six letters are distinctive enough to pass the name threshold on their own
+                // ("fardia" → Fradiavolo); shorter ones would match many unrelated names.
+                return if (token.length >= MIN_PARTIAL_TYPO_LENGTH) 0.8 else 0.72
+            }
         }
         return 0.0
     }
@@ -296,6 +256,10 @@ object PoiNameMatcher {
  * the map can be found, nearest first, with no rate limit. Tiles come from [fetchTile] (the app
  * reads them through the offline map cache, so areas already seen or downloaded work offline)
  * and decoded tiles are kept in a small in-memory LRU.
+ *
+ * A tile download outlives the search that started it: a cancelled search returns at once, and
+ * the next one, which normally needs the same tiles, joins the download instead of repeating it.
+ * Call [close] when the owner goes away.
  */
 class TilePoiSource(
     private val fetchTile: suspend (z: Int, x: Int, y: Int) -> ByteArray?,
@@ -312,6 +276,13 @@ class TilePoiSource(
             size > MAX_CACHED_TILES
     }
     private val downloadGate = Semaphore(MAX_PARALLEL_DOWNLOADS)
+    private val downloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Running downloads by tile key, guarded by [decoded]. */
+    private val inFlight = HashMap<Long, Deferred<TileEntry?>>()
+
+    /** Stops the running downloads; the source must not be used afterwards. */
+    fun close() = downloadScope.cancel()
 
     /**
      * POIs in the (2 * [ring] + 1)² tiles around [center]. Throws only when no tile at all could
@@ -426,18 +397,39 @@ class TilePoiSource(
     private suspend fun loadTile(x: Int, y: Int): TileEntry? {
         val key = (x.toLong() shl 32) or y.toLong()
         synchronized(decoded) { decoded[key] }?.let { return it }
-        val bytes = try {
-            downloadGate.withPermit { fetchTile(zoom, x, y) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        } ?: return null
-        val entry = withContext(Dispatchers.Default) {
-            runCatching { index(MvtPoiDecoder.decode(bytes, zoom, x, y)) }.getOrNull()
-        } ?: return null
-        synchronized(decoded) { decoded[key] = entry }
-        return entry
+        // Only a tile being downloaded survives cancellation: those still queued here are dropped,
+        // so an abandoned wide search does not delay the next one.
+        return downloadGate.withPermit { startOrJoinDownload(key, x, y).await() }
+    }
+
+    private fun startOrJoinDownload(key: Long, x: Int, y: Int): Deferred<TileEntry?> {
+        synchronized(decoded) {
+            decoded[key]?.let { return CompletableDeferred(it) }
+            return inFlight.getOrPut(key) {
+                downloadScope.async {
+                    var entry: TileEntry? = null
+                    try {
+                        entry = fetchEntry(x, y)
+                    } finally {
+                        synchronized(decoded) {
+                            entry?.let { decoded[key] = it }
+                            inFlight.remove(key)
+                        }
+                    }
+                    entry
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchEntry(x: Int, y: Int): TileEntry? = try {
+        fetchTile(zoom, x, y)?.let { bytes ->
+            withContext(Dispatchers.Default) { index(MvtPoiDecoder.decode(bytes, zoom, x, y)) }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     private fun index(pois: List<TilePoi>): TileEntry {
@@ -456,8 +448,10 @@ class TilePoiSource(
 
     /**
      * Places of [categories] around [center], nearest first. The tile under the user comes first
-     * (usually already cached by the map) and is published to [onPartial]; then the ring grows
-     * (≈5 km, 8.5 km, 12 km wide at mid latitudes) until at least [minResults] places are found.
+     * (usually already cached by the map); then the ring grows (≈5 km, 8.5 km, 12 km wide at mid
+     * latitudes) until at least [minResults] places are found. Every ring that adds places is
+     * published to [onPartial]; once something is found, a slow wider ring is not waited for more
+     * than [WIDER_RING_TIMEOUT_MILLIS].
      */
     suspend fun searchCategories(
         categories: List<NearbyPlaceCategory>,
@@ -469,11 +463,15 @@ class TilePoiSource(
         var found = emptyList<PlaceSuggestion>()
         for (ring in RINGS) {
             val pois = try {
-                poisAround(center, ring)
+                if (found.isEmpty()) {
+                    poisAround(center, ring)
+                } else {
+                    withTimeoutOrNull(WIDER_RING_TIMEOUT_MILLIS) { poisAround(center, ring) } ?: break
+                }
             } catch (missing: IllegalStateException) {
                 if (ring == 0) continue else throw missing
             }
-            found = withContext(Dispatchers.Default) {
+            val nearby = withContext(Dispatchers.Default) {
                 pois.asSequence()
                     .filter { poi -> categories.any { it.matchesTilePoi(poi) } }
                     .map { it.toSuggestion(center) }
@@ -482,11 +480,9 @@ class TilePoiSource(
                     .take(limit)
                     .toList()
             }
-            if (ring == 0) {
-                if (found.isNotEmpty()) onPartial(found)
-                continue
-            }
-            if (found.size >= minResults.coerceAtMost(limit)) break
+            if (nearby.isNotEmpty() && nearby != found) onPartial(nearby)
+            found = nearby
+            if (ring > 0 && found.size >= minResults.coerceAtMost(limit)) break
         }
         return found
     }
@@ -507,6 +503,7 @@ class TilePoiSource(
         private const val PREFETCH_RING = 1
         private const val MAX_PARALLEL_DOWNLOADS = 6
         private const val MIN_CATEGORY_RESULTS = 12
+        private const val WIDER_RING_TIMEOUT_MILLIS = 8_000L
         private const val NAME_RING = 1
         internal const val MIN_NAME_SCORE = 0.7
         private val RINGS = listOf(0, 1, 2, 3)
@@ -525,7 +522,7 @@ class TilePoiSource(
             "hairdresser" to "Parrucchiere", "beauty" to "Estetista", "hotel" to "Hotel", "motel" to "Motel",
             "guest_house" to "B&B", "hostel" to "Ostello", "fuel" to "Distributore",
             "charging_station" to "Colonnina di ricarica", "car_wash" to "Autolavaggio", "parking" to "Parcheggio",
-            "car_repair" to "Officina", "pharmacy" to "Farmacia", "chemist" to "Farmacia",
+            "car_repair" to "Officina", "pharmacy" to "Farmacia", "chemist" to "Drogheria",
             "hospital" to "Ospedale", "clinic" to "Clinica", "doctors" to "Medico", "dentist" to "Dentista",
             "veterinary" to "Veterinario", "bank" to "Banca", "atm" to "Bancomat", "police" to "Polizia",
             "post_office" to "Ufficio postale", "fitness_centre" to "Palestra", "sports_centre" to "Centro sportivo",
@@ -534,15 +531,50 @@ class TilePoiSource(
             "toilets" to "Bagni pubblici", "bus_stop" to "Fermata autobus", "station" to "Stazione",
             "halt" to "Stazione", "tram_stop" to "Fermata tram", "christian" to "Chiesa", "muslim" to "Moschea",
             "jewish" to "Sinagoga",
+            "library" to "Biblioteca", "townhall" to "Municipio", "town_hall" to "Municipio",
+            "community_centre" to "Centro civico", "arts_centre" to "Centro culturale",
+            "courthouse" to "Tribunale", "fire_station" to "Vigili del fuoco", "university" to "Università",
+            "college" to "Istituto superiore", "attraction" to "Attrazione", "viewpoint" to "Punto panoramico",
+            "information" to "Punto informazioni", "artwork" to "Opera d'arte", "monument" to "Monumento",
+            "memorial" to "Memoriale", "castle" to "Castello", "ruins" to "Rovine",
+            "archaeological_site" to "Sito archeologico", "zoo" to "Zoo", "aquarium" to "Acquario",
+            "theme_park" to "Parco divertimenti", "playground" to "Parco giochi", "dog_park" to "Area cani",
+            "swimming_pool" to "Piscina", "swimming" to "Piscina", "water_park" to "Parco acquatico",
+            "pitch" to "Campo sportivo", "golf_course" to "Campo da golf", "golf" to "Campo da golf",
+            "ice_rink" to "Pista di pattinaggio", "marina" to "Porto turistico", "camp_site" to "Campeggio",
+            "caravan_site" to "Area camper", "picnic_site" to "Area picnic", "chalet" to "Chalet",
+            "cemetery" to "Cimitero", "grave_yard" to "Cimitero", "bus_station" to "Autostazione",
+            "bicycle_rental" to "Noleggio bici", "bicycle" to "Negozio di biciclette",
+            "motorcycle" to "Negozio di moto", "car_parts" to "Ricambi auto", "alcohol" to "Enoteca",
+            "wine" to "Enoteca", "beverages" to "Bevande", "jewelry" to "Gioielleria", "toys" to "Giocattoli",
+            "sports" to "Articoli sportivi", "furniture" to "Arredamento", "stationery" to "Cartoleria",
+            "gift" to "Articoli da regalo", "perfumery" to "Profumeria", "cosmetics" to "Profumeria",
+            "pet" to "Negozio di animali", "travel_agency" to "Agenzia di viaggi",
+            "drinking_water" to "Acqua potabile", "recycling" to "Raccolta differenziata",
+            "post_box" to "Cassetta postale",
         )
 
-        private val CLASS_LABELS = mapOf("place_of_worship" to "Luogo di culto")
+        /** Labels by broader `class`, for subclasses that have no label of their own. */
+        private val CLASS_LABELS = mapOf(
+            "place_of_worship" to "Luogo di culto", "shop" to "Negozio", "lodging" to "Alloggio",
+            "office" to "Ufficio", "post" to "Ufficio postale", "alcohol_shop" to "Enoteca",
+            "clothing_store" to "Abbigliamento", "art_gallery" to "Galleria d'arte",
+            "music" to "Negozio di musica", "campsite" to "Campeggio", "harbor" to "Porto",
+            "aerialway" to "Funivia", "entrance" to "Ingresso", "library" to "Biblioteca",
+            "college" to "Università", "town_hall" to "Municipio", "attraction" to "Attrazione",
+            "castle" to "Castello", "cemetery" to "Cimitero", "golf" to "Campo da golf",
+            "swimming" to "Piscina",
+        )
+
+        /** Every Italian label a tile place can show (checked against the English texts by a test). */
+        internal val placeLabels: Set<String> = (SUBCLASS_LABELS.values + CLASS_LABELS.values).toSet()
 
         internal fun TilePoi.toSuggestion(near: GeoPoint): PlaceSuggestion {
             val match = PoiCatalog.resolve(subclass, className)
-            val label = (SUBCLASS_LABELS[subclass] ?: CLASS_LABELS[className] ?: match?.category?.label)
+            // The raw OSM value is English, so unknown places are just called "Luogo".
+            val label = (SUBCLASS_LABELS[subclass] ?: match?.category?.label ?: CLASS_LABELS[className])
                 ?.let(L10n::t)
-                ?: subclass.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                ?: L10n.t("Luogo")
             val title = name ?: label
             return PlaceSuggestion(
                 id = osmRef ?: "T${location.lat},${location.lon}",

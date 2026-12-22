@@ -1,6 +1,9 @@
 package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.AppLanguage
+import com.vicemaps.vicenav.i18n.EnglishTexts
+import com.vicemaps.vicenav.i18n.L10n
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -115,6 +118,45 @@ class NearbyCategoriesTest {
         assertTrue(NearbyCategories.forQueryAll("salute").map { it.osmTag }.containsAll(listOf("amenity:pharmacy", "amenity:hospital")))
         assertTrue(NearbyCategories.forQueryAll("auto").map { it.osmTag }.contains("amenity:fuel"))
         assertEquals(1, NearbyCategories.forQueryAll("farmacia").size)
+    }
+
+    @Test
+    fun `health and worship categories match only their own tile places`() {
+        fun poi(subclass: String, className: String = subclass) = TilePoi("N1", null, className, subclass, GeoPoint(45.0, 7.6))
+        fun matches(query: String, poi: TilePoi) = NearbyCategories.forQuery(query)!!.matchesTilePoi(poi)
+        assertTrue(matches("farmacia", poi("pharmacy")))
+        assertFalse(matches("farmacia", poi("chemist", "shop")))
+        assertTrue(matches("parafarmacia", poi("chemist", "shop")))
+        assertTrue(matches("pronto soccorso", poi("hospital")))
+        assertFalse(matches("pronto soccorso", poi("clinic", "hospital")))
+        assertTrue(matches("clinica", poi("clinic", "hospital")))
+        assertTrue(matches("moschea", poi("muslim", "place_of_worship")))
+        assertFalse(matches("moschea", poi("christian", "place_of_worship")))
+        assertFalse(matches("chiesa", poi("muslim", "place_of_worship")))
+        assertTrue(matches("chiesa", poi("place_of_worship")))
+        assertTrue(matches("luogo di culto", poi("jewish", "place_of_worship")))
+    }
+
+    @Test
+    fun `suggestions keep accents and cover keywords too short to search`() {
+        assertEquals(listOf("Bagni pubblici"), NearbyCategories.suggestionsFor("wc"))
+        assertTrue("Caffè" in NearbyCategories.suggestionsFor("caff"))
+        assertTrue("Sanità" in NearbyCategories.suggestionsFor("sani"))
+        assertTrue(NearbyCategories.suggestionsFor("bar").isEmpty())
+    }
+
+    @Test
+    fun `every suggestion is searchable and has an English text`() {
+        val prefixes = NearbyCategories.keywords.flatMapTo(sortedSetOf()) { word -> (2..4).map { word.take(it) } }
+        L10n.apply(AppLanguage.ENGLISH)
+        try {
+            val labels = prefixes.flatMapTo(sortedSetOf()) { NearbyCategories.suggestionsFor(it) }
+            assertTrue(labels.isNotEmpty())
+            assertEquals(emptyList<String>(), labels.filter { it !in EnglishTexts.map })
+            assertEquals(emptyList<String>(), labels.filter { NearbyCategories.match(it)?.exact != true })
+        } finally {
+            L10n.apply(AppLanguage.ITALIAN)
+        }
     }
 
     @Test

@@ -11,7 +11,8 @@ import kotlin.math.exp
  *   path, which handles the 359 deg -> 0 deg wrap-around without a full turn.
  */
 class BearingSmoother(
-    private val minSpeedKmh: Float = DEFAULT_MIN_SPEED_KMH,
+    /** Lower while walking or cycling, where 5 km/h is already full speed. */
+    @Volatile var minSpeedKmh: Float = DEFAULT_MIN_SPEED_KMH,
     private val responseSeconds: Float = DEFAULT_RESPONSE_SECONDS,
 ) {
     private var lastBearing: Float? = null

@@ -1,6 +1,7 @@
 package com.vicemaps.vicenav.map
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -69,8 +70,8 @@ class PoiCatalogTest {
             "hospital" to "poi_hospital",
             "clinic" to "poi_hospital",
             "pharmacy" to "poi_hospital",
-            "chemist" to "poi_hospital",
-            "drugstore" to "poi_hospital",
+            "chemist" to "poi_shop",
+            "drugstore" to "poi_shop",
             "doctors" to "poi_hospital",
             "police" to "poi_police",
         )
@@ -148,6 +149,14 @@ class PoiCatalogTest {
         assertEquals("Farmacia", PoiCatalog.displayName(null, pharmacy))
         assertEquals("Salute", pharmacy.category.label)
         assertEquals("poi_hospital", PoiCatalog.byIconId("poi_hospital")!!.iconId)
+    }
+
+    @Test
+    fun `drugstores are not pharmacies and generic names are recognised`() {
+        assertEquals("Drogheria", PoiCatalog.displayName(null, PoiCatalog.resolve("chemist", "shop")!!))
+        assertTrue(PoiCatalog.isGenericName("Ristorante"))
+        assertTrue(PoiCatalog.isGenericName(" parcheggio "))
+        assertFalse(PoiCatalog.isGenericName("Ristorante La Pace"))
     }
 
     @Test

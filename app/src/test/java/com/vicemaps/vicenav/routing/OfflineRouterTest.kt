@@ -6,6 +6,7 @@ import com.vicemaps.vicenav.map.MvtLayer
 import com.vicemaps.vicenav.map.MvtReader
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -102,6 +103,9 @@ class OfflineRouterTest {
             fail("the bridge must not be connected to the road below")
         } catch (expected: OfflineRoutingException) {
         }
+        val bridge = carGraph.snap(point(1600, 3000), 5.0).first().edge
+        val below = carGraph.snap(point(2000, 3400), 5.0).first().edge
+        assertNotEquals(carGraph.component(bridge), carGraph.component(below))
         // Driving under the bridge stays on Via Nord-Sud (≈200 units, no detour).
         val under = router.legOn(carGraph, point(2000, 2900), point(2000, 3100), TravelMode.CAR)
         assertEquals(200 * 0.4222, under.meters, 2.0)

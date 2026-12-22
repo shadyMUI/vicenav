@@ -128,7 +128,9 @@ object OsrmParser {
                 roadName = step.name.orEmpty().trim(),
                 roadRef = step.ref.orEmpty().trim(),
                 maneuverType = maneuverType,
-                maneuverModifier = step.maneuver?.modifier?.trim()?.ifEmpty { null },
+                // On "depart" the modifier is the side of the road the start lies on, not a turn.
+                maneuverModifier = step.maneuver?.modifier?.trim()?.ifEmpty { null }
+                    ?.takeIf { maneuverType != "depart" },
                 maneuverLocation = loc,
                 roundaboutExit = step.maneuver?.exit,
                 lanes = lanes,

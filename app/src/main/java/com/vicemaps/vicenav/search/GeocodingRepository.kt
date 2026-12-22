@@ -1,9 +1,13 @@
 package com.vicemaps.vicenav.search
 
 import com.vicemaps.vicenav.core.model.GeoPoint
+import com.vicemaps.vicenav.i18n.EnglishTexts
+import com.vicemaps.vicenav.i18n.L10n
+import com.vicemaps.vicenav.net.HttpStatusException
 import com.vicemaps.vicenav.net.ViceHttp
 import com.vicemaps.vicenav.net.getText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -138,14 +142,14 @@ object NearbyCategories {
     private val carWash = NearbyPlaceCategory("Autolavaggio", "car wash", "amenity:car_wash", "poi_wash")
     private val parking = NearbyPlaceCategory("Parcheggio", "parking", "amenity:parking", "poi_parking")
     private val repair = NearbyPlaceCategory("Officina", "car repair", "shop:car_repair", "poi_repair")
-    private val pharmacy = NearbyPlaceCategory(
-        "Farmacia", "pharmacy", "amenity:pharmacy", "poi_hospital",
-        tileSubclasses = setOf("pharmacy", "chemist"),
+    private val pharmacy = NearbyPlaceCategory("Farmacia", "pharmacy", "amenity:pharmacy", "poi_hospital")
+
+    /** Shops selling some medicines: mapped as `shop=chemist`, like plain drugstores. */
+    private val parapharmacy = NearbyPlaceCategory(
+        "Parafarmacia", "pharmacy", "amenity:pharmacy", "poi_hospital",
+        tileSubclasses = setOf("chemist", "pharmacy"),
     )
-    private val hospital = NearbyPlaceCategory(
-        "Ospedale", "hospital", "amenity:hospital", "poi_hospital",
-        tileSubclasses = setOf("hospital", "clinic"),
-    )
+    private val hospital = NearbyPlaceCategory("Ospedale", "hospital", "amenity:hospital", "poi_hospital")
     private val doctors = NearbyPlaceCategory(
         "Medico", "doctors", "amenity:doctors", "poi_hospital",
         tileSubclasses = setOf("doctors", "clinic"),
@@ -198,6 +202,17 @@ object NearbyCategories {
     )
     private val church = NearbyPlaceCategory(
         "Chiesa", "church", "amenity:place_of_worship", "poi_place",
+        // Churches mapped without a religion keep the generic subclass.
+        tileSubclasses = setOf("christian", "place_of_worship"),
+    )
+
+    /** The OSM tag covers every religion, so the backup geocoders search by name. */
+    private val mosque = NearbyPlaceCategory(
+        "Moschea", "moschea", "amenity:place_of_worship", "poi_place", useTagQuery = false,
+        tileSubclasses = setOf("muslim"),
+    )
+    private val worship = NearbyPlaceCategory(
+        "Luogo di culto", "place of worship", "amenity:place_of_worship", "poi_place",
         tileClasses = setOf("place_of_worship"),
     )
     private val school = NearbyPlaceCategory(
@@ -212,9 +227,16 @@ object NearbyCategories {
     private val busStop = NearbyPlaceCategory("Fermata autobus", "bus stop", "highway:bus_stop", "poi_transit")
     private val post = NearbyPlaceCategory("Ufficio postale", "post office", "amenity:post_office", "poi_place")
 
+    /** Alias as written below, accents included, with a capital letter ("caffe" → "Caffè"). */
+    private val aliasLabels = HashMap<String, String>()
+
     private val aliases: Map<String, List<NearbyPlaceCategory>> = buildMap {
         fun add(categories: List<NearbyPlaceCategory>, vararg terms: String) {
-            for (term in terms) put(normalize(term), categories)
+            for (term in terms) {
+                val key = normalize(term)
+                put(key, categories)
+                aliasLabels[key] = term.replaceFirstChar { it.uppercase() }
+            }
         }
 
         fun add(category: NearbyPlaceCategory, vararg terms: String) = add(listOf(category), *terms)
@@ -228,20 +250,21 @@ object NearbyCategories {
         add(listOf(bar, cafe, pub), "bar", "bars")
         add(pub, "pub", "birreria", "birrerie", "birra")
         add(nightclub, "discoteca", "discoteche", "nightclub", "locale notturno")
-        add(cafe, "caffe", "caffetteria", "cafe", "coffee")
+        add(cafe, "caffè", "caffetteria", "cafe", "coffee")
         add(iceCream, "gelateria", "gelaterie", "gelato", "gelati", "ice cream")
         add(bakery, "panetteria", "panetterie", "panificio", "forno", "pasticceria", "pasticcerie", "bakery")
-        add(hotel, "hotel", "albergo", "alberghi", "b&b", "bed and breakfast", "ostello", "dormire", "pernottare")
+        add(hotel, "hotel", "albergo", "alberghi", "B&B", "bed and breakfast", "ostello", "dormire", "pernottare")
         add(
             fuel,
             "benzinaio", "benzinai", "benzina", "carburante", "distributore", "distributori",
             "fuel", "gas station", "stazione di servizio", "gasolio",
         )
-        add(evCharging, "ricarica", "ricarica ev", "colonnina", "colonnine", "colonnina elettrica", "charging station")
+        add(evCharging, "ricarica", "ricarica EV", "colonnina", "colonnine", "colonnina elettrica", "charging station")
         add(carWash, "autolavaggio", "lavaggio auto", "car wash")
         add(parking, "parcheggio", "parcheggi", "parking", "posteggio")
         add(repair, "officina", "officine", "autofficina", "meccanico", "meccanici", "car repair", "gommista")
-        add(pharmacy, "farmacia", "farmacie", "pharmacy", "parafarmacia")
+        add(pharmacy, "farmacia", "farmacie", "pharmacy")
+        add(parapharmacy, "parafarmacia", "parafarmacie")
         add(hospital, "ospedale", "ospedali", "hospital", "pronto soccorso")
         add(doctors, "medico", "medici", "dottore", "ambulatorio", "clinica", "doctor")
         add(dentist, "dentista", "dentisti", "dentist")
@@ -262,16 +285,18 @@ object NearbyCategories {
         add(laundry, "lavanderia", "lavanderie", "laundry")
         add(hairdresser, "parrucchiere", "parrucchieri", "barbiere", "hairdresser")
         add(bank, "banca", "banche", "bank")
-        add(atm, "bancomat", "atm", "prelievo")
+        add(atm, "bancomat", "ATM", "prelievo")
         add(police, "polizia", "carabinieri", "police", "questura")
         add(gym, "palestra", "palestre", "gym", "fitness")
         add(cinema, "cinema")
         add(theatre, "teatro", "teatri", "theatre", "theater")
         add(museum, "museo", "musei", "museum")
         add(park, "parco", "parchi", "giardini pubblici", "park")
-        add(church, "chiesa", "chiese", "church", "moschea", "luogo di culto")
+        add(church, "chiesa", "chiese", "church")
+        add(mosque, "moschea", "moschee", "mosque")
+        add(worship, "luogo di culto", "luoghi di culto")
         add(school, "scuola", "scuole", "school", "asilo")
-        add(toilets, "bagni pubblici", "toilette", "wc", "toilet")
+        add(toilets, "bagni pubblici", "toilette", "WC", "toilet")
         add(train, "stazione", "stazioni", "stazione ferroviaria", "treno", "treni", "train station")
         add(busStop, "fermata autobus", "fermata bus", "fermate autobus", "bus stop")
         add(post, "posta", "poste", "ufficio postale", "post office")
@@ -286,7 +311,7 @@ object NearbyCategories {
         add(listOf(bar, pub, nightclub), "vita notturna", "aperitivo", "drink")
         add(listOf(cinema, theatre, museum, gym, bar, pub), "svago", "divertimento", "tempo libero", "cosa fare")
         add(listOf(museum, park, church, theatre), "turismo", "attrazioni", "da visitare", "monumenti")
-        add(listOf(pharmacy, hospital, doctors, dentist), "salute", "sanita", "cure")
+        add(listOf(pharmacy, hospital, doctors, dentist), "salute", "sanità", "cure")
         add(
             listOf(supermarket, bakery, clothes, shoes, electronics, tobacco),
             "shopping", "negozi", "negozio", "acquisti",
@@ -295,7 +320,7 @@ object NearbyCategories {
         add(listOf(fuel, evCharging, parking, repair, carWash), "auto", "macchina", "automobile", "veicolo", "servizi auto")
         add(listOf(train, busStop, fuel, parking), "trasporti", "trasporto", "muoversi", "viaggio", "viaggi")
         add(listOf(bank, atm, post, pharmacy, police), "servizi", "servizi utili")
-        add(listOf(cafe, bakery, iceCream), "colazione", "dolci", "dolce", "pausa caffe")
+        add(listOf(cafe, bakery, iceCream), "colazione", "dolci", "dolce", "pausa caffè")
         add(listOf(hotel, restaurant, bar), "vacanza", "weekend")
     }
 
@@ -319,15 +344,21 @@ object NearbyCategories {
     /**
      * Autocomplete for categories while typing ("ris" → "Ristorante", "Ristorazione"), shown as
      * "search nearby" rows above the places, like Google Maps. A typo-corrected keyword is offered
-     * as well. Empty when the text already is a keyword.
+     * as well. Each entry is both a display label (Italian, with an English translation) and a
+     * keyword that can be searched. Empty when the text already is a keyword, except for one too
+     * short to be searched ("wc"), which offers its full name.
      */
     fun suggestionsFor(query: String, max: Int = 3): List<String> {
-        val norm = stripProximity(normalize(query))
-        if (norm.length < 2 || aliases.containsKey(norm)) return emptyList()
+        val typed = normalize(query)
+        val norm = stripProximity(typed)
+        if (norm.length < 2) return emptyList()
+        aliases[norm]?.let { categories ->
+            return if (typed.length < GeocodingRepository.MIN_QUERY_LENGTH) listOf(canonicalLabel(categories)) else emptyList()
+        }
         val seen = HashSet<List<NearbyPlaceCategory>>()
         val out = ArrayList<String>()
         fun offer(alias: String, categories: List<NearbyPlaceCategory>) {
-            if (out.size < max && seen.add(categories)) out.add(alias.replaceFirstChar { it.uppercase() })
+            if (out.size < max && seen.add(categories)) out.add(displayLabel(alias, categories))
         }
         aliases.entries
             .filter { it.key.startsWith(norm) }
@@ -335,6 +366,23 @@ object NearbyCategories {
             .forEach { offer(it.key, it.value) }
         if (norm.length >= 4) fuzzyMatch(stripFillers(norm))?.let { (alias, categories) -> offer(alias, categories) }
         return out
+    }
+
+    /** Every keyword, normalized (for tests). */
+    internal val keywords: Set<String> get() = aliases.keys
+
+    /** The keyword itself; in English, the main label of its category when it has no translation. */
+    private fun displayLabel(alias: String, categories: List<NearbyPlaceCategory>): String {
+        val label = aliasLabels[alias] ?: alias
+        return if (L10n.isEnglish && label !in EnglishTexts.map) canonicalLabel(categories) else label
+    }
+
+    /** Main label of [categories], itself a keyword: the category name, or a group's first keyword. */
+    internal fun canonicalLabel(categories: List<NearbyPlaceCategory>): String {
+        val name = categories.singleOrNull()?.label
+        if (name != null && aliases[normalize(name)] == categories) return name
+        val alias = aliases.entries.first { it.value == categories }.key
+        return aliasLabels[alias] ?: alias
     }
 
     private fun stripProximity(normalized: String): String {
@@ -421,9 +469,11 @@ object NearbyCategories {
  * with Nominatim as backup.
  *
  * Photon is a single free server that is sometimes down or throttles clients, so its calls use a
- * short timeout; after a failure every search goes to [nominatim] for [PHOTON_RETRY_AFTER_MILLIS]
- * before Photon is tried again. The breaker is shared by all instances. When Photon is up but
- * finds nothing, the query is also tried on Nominatim before giving up.
+ * short timeout; when it fails and [nominatim] answers (so the phone is online), every search goes
+ * to Nominatim for [PHOTON_RETRY_AFTER_MILLIS] before Photon is tried again. The breaker is shared
+ * by all instances. When Photon is up but finds nothing, the query is also tried on Nominatim
+ * before giving up. Nominatim does not allow autocomplete, so typed text reaches it only after a
+ * pause of [typedBackupDelayMillis] without further typing (which cancels the search).
  *
  * The `lang` parameter is intentionally omitted: the public instance answers HTTP 400 for
  * unsupported languages such as `it`, and without it Photon returns the local OSM names.
@@ -434,6 +484,7 @@ class GeocodingRepository(
     private val reverseEndpoint: HttpUrl = "https://photon.komoot.io/reverse".toHttpUrl(),
     private val nominatim: NominatimClient = NominatimClient(client),
     private val tilePois: TilePoiSource? = null,
+    private val typedBackupDelayMillis: Long = TYPED_BACKUP_DELAY_MILLIS,
 ) {
     private val photonClient: OkHttpClient = client.newBuilder()
         .connectTimeout(PHOTON_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -448,7 +499,7 @@ class GeocodingRepository(
         val lonCell: Long,
     )
 
-    private data class CategoryCacheEntry(val results: List<PlaceSuggestion>, val storedAt: Long)
+    private data class CategoryCacheEntry(val results: List<PlaceSuggestion>, val storedAtNanos: Long)
 
     private val categoryCache = ConcurrentHashMap<CategoryCacheKey, CategoryCacheEntry>()
 
@@ -461,50 +512,45 @@ class GeocodingRepository(
     ): List<PlaceSuggestion> {
         val trimmed = query.trim()
         if (trimmed.length < MIN_QUERY_LENGTH) return emptyList()
-        var photonResult: List<PlaceSuggestion>? = null
-        if (System.currentTimeMillis() >= photonRetryAt) {
-            try {
+        val nearby = near != null && maxDistanceMeters != null
+        return withFallback(
+            photon = {
                 val body = photonClient.getText(buildUrl(trimmed, near, limit, osmTag, maxDistanceMeters))
-                photonResult = withContext(Dispatchers.Default) { PhotonParser.parse(body, near) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                photonRetryAt = System.currentTimeMillis() + PHOTON_RETRY_AFTER_MILLIS
-            }
-        }
-        if (!photonResult.isNullOrEmpty()) return photonResult
-        return try {
-            if (near != null && maxDistanceMeters != null) {
-                nominatim.searchCategory(
-                    trimmed,
-                    osmTag,
-                    near,
-                    limit,
-                    maxDistanceMeters,
-                    useTagQuery = false,
-                    minResults = minOf(limit, TEXT_CATEGORY_STOP_RESULTS),
-                )
-            } else {
-                nominatim.search(trimmed, near, limit)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            if (photonResult != null) photonResult else throw error
-        }
+                withContext(Dispatchers.Default) { PhotonParser.parse(body, near) }
+            },
+            // Very short text is still being typed: an empty answer is not worth a second lookup.
+            isEnough = { it.isNotEmpty() || (!nearby && trimmed.length < MIN_BACKUP_TEXT_LENGTH) },
+            backup = {
+                if (near != null && maxDistanceMeters != null) {
+                    nominatim.searchCategory(
+                        trimmed,
+                        osmTag,
+                        near,
+                        limit,
+                        maxDistanceMeters,
+                        useTagQuery = false,
+                        minResults = minOf(limit, TEXT_CATEGORY_STOP_RESULTS),
+                    )
+                } else {
+                    delay(typedBackupDelayMillis)
+                    nominatim.search(trimmed, near, limit)
+                }
+            },
+        )
     }
 
     /**
      * Searches a quick-chip category near the user. Chip labels that map to a keyword group
-     * (e.g. "Cibo") return several categories at once.
+     * (e.g. "Cibo") return several categories at once. Results found so far go to [onPartial].
      */
     suspend fun searchCategory(
         category: QuickSearchCategory,
         near: GeoPoint?,
         limit: Int = NEARBY_LIMIT,
+        onPartial: suspend (List<PlaceSuggestion>) -> Unit = {},
     ): List<PlaceSuggestion> {
         val grouped = NearbyCategories.forQueryAll(category.label)
-        if (grouped.isNotEmpty()) return searchNearbyCategories(grouped, near, limit)
+        if (grouped.isNotEmpty()) return searchNearbyCategories(grouped, near, limit, onPartial)
         val primary = searchNearby(
             query = category.primaryQuery,
             osmTag = category.primaryOsmTag,
@@ -585,6 +631,9 @@ class GeocodingRepository(
      * Category search near the user: only results within [NEARBY_RADIUS_METERS], nearest first.
      * Pure OSM tag categories ([useTagQuery] = true) hit Nominatim `[key=value]` first because
      * Photon only matches text inside venue names.
+     *
+     * @param extendSparse when the map tiles hold only a few places of [category], also look
+     *   further away online; pass false when the category is only a guess (a misspelt keyword)
      */
     suspend fun searchNearby(
         query: String,
@@ -595,9 +644,10 @@ class GeocodingRepository(
         searchRadii: List<Double>? = null,
         onPartial: (suspend (List<PlaceSuggestion>) -> Unit)? = null,
         category: NearbyPlaceCategory? = null,
+        extendSparse: Boolean = true,
     ): List<PlaceSuggestion> {
         if (near != null && category != null) {
-            searchTiles(listOf(category), near, limit, onPartial ?: {})?.let { return it }
+            searchTiles(listOf(category), near, limit, onPartial ?: {}, extendSparse)?.let { return it }
         }
         if (near != null && osmTag != null && useTagQuery) {
             val tagResults = try {
@@ -648,20 +698,43 @@ class GeocodingRepository(
     /**
      * Every place of [categories] drawn on the map around [near] (read from the map tiles), or
      * `null` when the tiles are unavailable or hold none, so the caller falls back to Nominatim.
+     * The tiles reach only 5-7 km, so a single sparse category (hospitals, petrol stations in the
+     * country) is extended online up to [NEARBY_RADIUS_METERS].
      */
     private suspend fun searchTiles(
         categories: List<NearbyPlaceCategory>,
         near: GeoPoint,
         limit: Int,
         onPartial: suspend (List<PlaceSuggestion>) -> Unit,
+        extendSparse: Boolean = true,
     ): List<PlaceSuggestion>? {
         val source = tilePois ?: return null
-        return try {
+        val found = try {
             source.searchCategories(categories, near, limit, onPartial = onPartial).ifEmpty { null }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
+        } ?: return null
+        val category = categories.singleOrNull()
+        if (!extendSparse || category == null || found.size >= minOf(limit, SPARSE_TILE_RESULTS)) return found
+        return try {
+            delay(typedBackupDelayMillis)
+            val online = nominatim.searchCategory(
+                query = category.searchQuery,
+                osmTag = category.osmTag,
+                near = near,
+                limit = limit,
+                maxRadiusMeters = NEARBY_RADIUS_METERS,
+                useTagQuery = category.useTagQuery,
+                radii = SPARSE_RADII_METERS,
+                minResults = SPARSE_TILE_RESULTS,
+            )
+            mergeTileResults(found, sortNearby(online, near), limit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            found
         }
     }
 
@@ -692,20 +765,39 @@ class GeocodingRepository(
 
     /** True while Photon is skipped and searches go to Nominatim. */
     val isUsingBackup: Boolean
-        get() = System.currentTimeMillis() < photonRetryAt
+        get() = photonBreaker.isOpen
 
-    /** Runs [photon] unless the breaker is open; on failure opens it and runs [backup]. */
-    private suspend fun <T> withFallback(photon: suspend () -> T, backup: suspend () -> T): T {
-        if (System.currentTimeMillis() >= photonRetryAt) {
-            try {
-                return photon()
+    /**
+     * Runs [photon] unless the breaker is open, then [backup] when Photon failed or its answer is
+     * not [isEnough]. The breaker opens only when Photon failed and the backup worked: a failure of
+     * both means that the phone is offline. HTTP 400 is about one query, not about the server.
+     */
+    private suspend fun <T> withFallback(
+        photon: suspend () -> T,
+        isEnough: (T) -> Boolean = { true },
+        backup: suspend () -> T,
+    ): T {
+        var answer: Result<T>? = null
+        if (!photonBreaker.isOpen) {
+            answer = try {
+                Result.success(photon())
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                photonRetryAt = System.currentTimeMillis() + PHOTON_RETRY_AFTER_MILLIS
+            } catch (error: Exception) {
+                Result.failure(error)
             }
+            if (answer.isSuccess && isEnough(answer.getOrThrow())) return answer.getOrThrow()
         }
-        return backup()
+        return try {
+            val result = backup()
+            val failure = answer?.exceptionOrNull()
+            if (failure != null && (failure as? HttpStatusException)?.code != 400) photonBreaker.open()
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (answer != null && answer.isSuccess) answer.getOrThrow() else throw error
+        }
     }
 
     private fun categoryCacheKey(category: NearbyPlaceCategory, near: GeoPoint): CategoryCacheKey =
@@ -720,7 +812,7 @@ class GeocodingRepository(
     private fun categoryCacheGet(category: NearbyPlaceCategory, near: GeoPoint): List<PlaceSuggestion>? {
         val key = categoryCacheKey(category, near)
         val entry = categoryCache[key] ?: return null
-        if (System.currentTimeMillis() - entry.storedAt > CATEGORY_CACHE_TTL_MILLIS) {
+        if (System.nanoTime() - entry.storedAtNanos > CATEGORY_CACHE_TTL_MILLIS * 1_000_000L) {
             categoryCache.remove(key, entry)
             return null
         }
@@ -730,7 +822,7 @@ class GeocodingRepository(
     private fun categoryCachePut(category: NearbyPlaceCategory, near: GeoPoint, results: List<PlaceSuggestion>) {
         if (results.isEmpty()) return
         if (categoryCache.size >= MAX_CATEGORY_CACHE_ENTRIES) categoryCache.clear()
-        categoryCache[categoryCacheKey(category, near)] = CategoryCacheEntry(results, System.currentTimeMillis())
+        categoryCache[categoryCacheKey(category, near)] = CategoryCacheEntry(results, System.nanoTime())
     }
 
     internal fun buildUrl(
@@ -794,10 +886,36 @@ class GeocodingRepository(
         /** Radii used per category when a keyword maps to several categories (dense first). */
         internal val MULTI_CATEGORY_RADII_METERS = listOf(700.0, 1_500.0, 3_000.0, 6_000.0, 12_000.0)
 
-        @Volatile
-        private var photonRetryAt = 0L
+        /** Fewer tile results than this are extended online, with boxes wider than the tiles. */
+        private const val SPARSE_TILE_RESULTS = 5
+        internal val SPARSE_RADII_METERS = listOf(8_000.0, 16_000.0)
+
+        private const val TYPED_BACKUP_DELAY_MILLIS = 1_000L
+        private const val MIN_BACKUP_TEXT_LENGTH = 4
+
+        /** Open while Photon is considered down and is skipped. */
+        internal val photonBreaker = ServiceBreaker(PHOTON_RETRY_AFTER_MILLIS)
         private const val METERS_PER_DEGREE_LAT = 111_320.0
         private const val MIN_COS_LATITUDE = 0.01
+
+        /**
+         * Adds [online] places to the [tiles] ones, nearest first. Every tile place is kept; an
+         * online place is dropped when it has the same id or is the same title at the same spot.
+         */
+        internal fun mergeTileResults(
+            tiles: List<PlaceSuggestion>,
+            online: List<PlaceSuggestion>,
+            limit: Int,
+        ): List<PlaceSuggestion> {
+            val ids = tiles.mapTo(HashSet()) { it.id }
+            val added = online.filter { place ->
+                ids.add(place.id) && tiles.none {
+                    it.title.equals(place.title, ignoreCase = true) &&
+                        it.location.distanceTo(place.location) < NominatimClient.SAME_PLACE_METERS
+                }
+            }
+            return (tiles + added).sortedBy { it.distanceMeters ?: Double.MAX_VALUE }.take(limit)
+        }
 
         /** Keeps results within [maxDistanceMeters] of [near], nearest first. */
         internal fun sortNearby(

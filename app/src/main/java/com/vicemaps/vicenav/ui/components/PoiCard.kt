@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -59,7 +61,6 @@ import com.vicemaps.vicenav.search.PoiReview
 import com.vicemaps.vicenav.ui.theme.ViceSans
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -95,6 +96,7 @@ fun PoiCard(
             .drawBehind {
                 drawRect(color = HudStyle.Pink, size = size.copy(height = 2.dp.toPx()))
             }
+            .blockTouches()
             .padding(horizontal = 14.dp, vertical = 14.dp),
     ) {
         Column(
@@ -145,8 +147,8 @@ fun PoiCard(
                             OpenStatusLabel(openingHours = it)
                             DetailLine(label = L10n.t("Orari"), value = it, maxLines = 2)
                         }
-                        details.phone?.let {
-                            DetailLine(label = L10n.t("Tel"), value = it, onClick = { dialNumber(context, it) })
+                        details.phone?.let(::splitPhoneNumbers)?.forEach { number ->
+                            DetailLine(label = L10n.t("Tel"), value = number, onClick = { dialNumber(context, number) })
                         }
                         details.website?.let {
                             DetailLine(label = L10n.t("Sito"), value = it, onClick = { openWebsite(context, it) })
@@ -174,7 +176,7 @@ fun PoiCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(MinTouchTarget)
                     .clip(HudStyle.ChipShape)
                     .background(HudStyle.SurfaceSecondary)
                     .border(1.dp, HudStyle.SubtleBorder, HudStyle.ChipShape)
@@ -202,7 +204,7 @@ fun PoiCard(
             }
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(MinTouchTarget)
                     .clip(HudStyle.ChipShape)
                     .background(if (isSaved) HudStyle.SelectedFill else HudStyle.SurfaceSecondary)
                     .border(
@@ -245,7 +247,7 @@ fun PoiCard(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .heightIn(min = MinTouchTarget)
                     .clip(HudStyle.ChipShape)
                     .background(HudStyle.Pink)
                     .clickable(role = Role.Button, onClick = onDirections)
@@ -401,7 +403,6 @@ private fun ArticleBlock(article: PoiArticle, context: Context) {
             overflow = TextOverflow.Ellipsis,
         )
         if (article.pageUrl != null) {
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = L10n.t("Leggi su Wikipedia"),
                 color = HudStyle.Pink,
@@ -410,7 +411,8 @@ private fun ArticleBlock(article: PoiArticle, context: Context) {
                 fontFamily = ViceSans,
                 modifier = Modifier
                     .clickable(role = Role.Button) { openWebsite(context, article.pageUrl) }
-                    .padding(vertical = 2.dp),
+                    .heightIn(min = MinTouchTarget)
+                    .wrapContentHeight(),
             )
         }
     }
@@ -491,7 +493,8 @@ private fun ReviewRow(review: PoiReview) {
 @Composable
 private fun RatingStars(rating: Float, fontSize: TextUnit) {
     val filled = rating.roundToInt().coerceIn(0, 5)
-    Row {
+    // Filled and empty stars are the same character: describe the value instead.
+    Row(modifier = Modifier.clearAndSetSemantics { contentDescription = L10n.f("Valutazione {0} su 5", formatRating(rating)) }) {
         if (filled > 0) {
             Text(
                 text = "★".repeat(filled),
@@ -536,7 +539,7 @@ private fun DetailLine(
             .fillMaxWidth()
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onClick)
+                    Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = MinTouchTarget)
                 } else {
                     Modifier
                 },
@@ -565,14 +568,11 @@ private fun DetailLine(
     }
 }
 
-private fun formatRating(rating: Float): String =
-    String.format(Locale.ITALY, "%.1f", rating)
-
 private fun formatReviewDate(timestampSeconds: Long): String =
     SimpleDateFormat("dd MMM yyyy", L10n.locale).format(Date(timestampSeconds * 1000L))
 
 private fun dialNumber(context: Context, phone: String) {
-    val number = phone.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+    val number = dialableDigits(phone)
     if (number.isEmpty()) return
     runCatching {
         context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
