@@ -200,7 +200,7 @@
   @media (min-width: 861px) and (min-aspect-ratio: 9/5), (max-height: 560px) and (orientation: landscape) {
     .open h1 { font-size: 17vw; padding-right: 13vw; }
   }
-  @media (max-width: 860px) and (orientation: portrait) {
+  @media (max-width: 860px) and (max-aspect-ratio: 4/5) {
     .open { max-height: 960px; background: var(--night); }
     .open .wide { display: none; }
     .open .tall { display: block; height: calc(100% - 128px); object-position: 45% 100%; }
@@ -209,6 +209,9 @@
     .open h1 { font-size: 33vw; top: 18px; padding: 0; z-index: 1; }
     .pitch { top: calc(33vw * .86 + 24px); bottom: 26px; right: var(--side); max-width: none; display: flex; flex-direction: column; align-items: flex-start; }
     .pitch .say { font-size: clamp(21px, 5.9vw, 34px); margin-bottom: auto; }
+  }
+  @media (max-width: 860px) and (min-aspect-ratio: 13/20) and (max-aspect-ratio: 4/5) {
+    .open::before { height: 64%; }
   }
   @media (max-width: 860px) {
     .box, .drive .in, .find .in, .dead .in, .rest { grid-template-columns: minmax(0, 1fr); }
@@ -237,20 +240,20 @@
 
 <header class="open">
   <picture class="wide">
-    <source media="(max-width: 860px) and (orientation: portrait)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
     <img data-depth=".30" src="art/back-2400.webp" srcset="art/back-1400.webp 1400w, art/back-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="" fetchpriority="high">
   </picture>
   <h1 data-depth=".22">ViceNav</h1>
   <picture class="wide">
-    <source media="(max-width: 860px) and (orientation: portrait)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
     <img data-depth=".08" src="art/mid-2400.webp" srcset="art/mid-1400.webp 1400w, art/mid-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="Un’auto percorre il lungomare al tramonto seguendo una linea rosa disegnata sull’asfalto">
   </picture>
   <picture class="wide">
-    <source media="(max-width: 860px) and (orientation: portrait)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
     <img src="art/front-2400.webp" srcset="art/front-1400.webp 1400w, art/front-2400.webp 2400w" sizes="max(100vw, 160vh)" alt="">
   </picture>
   <picture>
-    <source media="(max-width: 860px) and (orientation: portrait)" srcset="art/portrait.webp">
+    <source media="(max-width: 860px) and (max-aspect-ratio: 4/5)" srcset="art/portrait.webp">
     <img class="tall" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" alt="Un’auto percorre il lungomare al tramonto seguendo una linea rosa disegnata sull’asfalto">
   </picture>
   <div class="pitch">
@@ -359,7 +362,7 @@
 
 <script>
   // Scorrendo, cielo, nome e strada si muovono a velocità diverse.
-  if (!matchMedia("(prefers-reduced-motion: reduce), (max-width: 860px) and (orientation: portrait)").matches) {
+  if (!matchMedia("(prefers-reduced-motion: reduce), (max-width: 860px) and (max-aspect-ratio: 4/5)").matches) {
     const layers = [...document.querySelectorAll("[data-depth]")];
     const hero = document.querySelector(".open");
     let queued = false;
